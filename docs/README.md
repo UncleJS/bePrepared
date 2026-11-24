@@ -87,10 +87,10 @@ $EDITOR .env
 ./scripts/install.sh
 
 # 5. Open frontend
-http://localhost:9999
+http://localhost:10090
 
 # 6. Open API docs
-http://localhost:9995/docs
+http://localhost:10091/docs
 ```
 
 See [scripts/README.md](../scripts/README.md) for the full scripts reference (rebuild, update, logs, and more).
@@ -121,20 +121,16 @@ For browser testing and CI shard debugging, see [E2E Testing](./e2e-testing.md).
 
 ## 5. System Architecture Summary
 
-```
-┌─────────────────── Podman Pod: beprepared ─────────────────────────┐
-│                                                                       │
-│  ┌─────────────┐   ┌─────────────┐   ┌─────────────┐               │
-│  │  frontend   │──▶│     api     │──▶│   mariadb   │               │
-│  │ Vite + React│   │ Elysia/Bun  │   │ (persistent)│               │
-│  │  :9999      │   │  :9995      │   │  :3306      │               │
-│  └─────────────┘   └──────┬──────┘   └──────▲──────┘               │
-│                            │                 │                       │
-│                     ┌──────▼──────┐          │                       │
-│                     │   worker    │──────────┘                       │
-│                     │  Bun cron   │                                  │
-│                     └─────────────┘                                  │
-└───────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart LR
+  subgraph Pod["Podman Pod: beprepared"]
+    FE["frontend<br/>Vite + React<br/>:9999"]
+    API["api<br/>Elysia/Bun<br/>:9995"]
+    DB[("mariadb<br/>(persistent)<br/>:3306")]
+    W["worker<br/>Bun cron"]
+    FE --> API --> DB
+    API --> W --> DB
+  end
 ```
 
 See [Architecture](./08-architecture.md) and [Operations — Podman](./11-operations-podman.md) for full detail.

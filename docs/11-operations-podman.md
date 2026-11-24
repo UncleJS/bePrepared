@@ -106,11 +106,14 @@ All unit files live in `deploy/quadlet/`. After copying to `~/.config/containers
 ```ini
 [Pod]
 PodName=beprepared
-PublishPort=127.0.0.1:9999:9999
+PublishPort=127.0.0.1:@FRONTEND_HOST_PORT@:9999
+PublishPort=127.0.0.1:@API_HOST_PORT@:9995
 
 [Install]
 WantedBy=default.target
 ```
+
+The `@FRONTEND_HOST_PORT@` and `@API_HOST_PORT@` placeholders are filled in by `scripts/install.sh` from `scripts/common.sh` (main install: `127.0.0.1:10090` for the frontend, `127.0.0.1:10091` for the API; registered range 10090–10099). With `JOB=<slug> PORT_OFFSET=<n>` every host port is shifted by `n` for a parallel instance. MariaDB (3306) is never published.
 
 ### `beprepared-db.container`
 
@@ -372,7 +375,7 @@ Images are tagged `:latest` locally — no registry required.
 
 ### TLS
 
-Prod Quadlets publish the API and frontend as plain HTTP for a localhost household install. Do not expose ports 9995 or 9999 on a LAN or the internet without an external TLS reverse proxy. This repository does not terminate TLS.
+Prod Quadlets publish the API and frontend as plain HTTP for a localhost household install. Do not expose ports 10091 or 10090 on a LAN or the internet without an external TLS reverse proxy. This repository does not terminate TLS.
 
 ### Backup (MariaDB dump)
 
@@ -471,8 +474,8 @@ Copy `.env.example` to `.env` and fill in values. `scripts/split-env.sh` (run by
 | `DB_ROOT_PASSWORD`                   | yes      | —                       | MariaDB container only                                   |
 | `DATABASE_URL`                       | yes      | —                       | `mysql://user:pass@host:3306/dbname`                     |
 | `PORT`                               | no       | `9995`                  | API listen port (internal)                               |
-| `VITE_API_URL`                       | yes      | `http://localhost:9995` | Browser API base URL (baked at Vite build time)          |
-| `CORS_ORIGINS`                       | yes      | `http://localhost:9999` | Comma-separated allowed browser origins                  |
+| `VITE_API_URL`                       | no       | `http://localhost:10091` | Browser API base URL (baked at Vite build time); empty = instance default |
+| `CORS_ORIGINS`                       | no       | `http://localhost:10090` | Comma-separated allowed browser origins; empty = instance default |
 | `ALLOW_LOCALHOST_CORS_IN_PRODUCTION` | no       | `true`                  | Localhost install default; set false for a public origin |
 | `AUTH_SECRET`                        | yes      | —                       | Random secret for JWT signing; `openssl rand -base64 32` |
 | `AUTH_ENABLED`                       | no       | `true`                  | Set `false` only for local dev (never in production)     |
@@ -525,13 +528,14 @@ journalctl --user -u beprepared-db -n 30
 systemctl --user restart beprepared-api
 ```
 
-### Port 9999 already in use
+### Port 10090 already in use
 
 ```bash
 # Find conflicting process
-ss -tlnp | grep 9999
-# Edit .env to change the published port, then reload
-systemctl --user daemon-reload && systemctl --user restart beprepared-pod
+ss -tlnp | grep 10090
+# Host ports are set in scripts/common.sh; run a second copy on shifted ports with
+# JOB=<slug> PORT_OFFSET=<n> ./scripts/install.sh, or free the port and restart
+./scripts/restart.sh
 ```
 
 ### Quadlet units not found by systemd

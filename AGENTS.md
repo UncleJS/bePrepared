@@ -42,26 +42,25 @@ podman exec -it beprepared-dev bun run typecheck
 
 ## Ports
 
-All bePrepared ports live in the range **9980–9999** so dev and prod can run simultaneously.
+All bePrepared host ports live in the registered range **10090–10099** so dev and prod can run simultaneously. They are set in `scripts/common.sh` and bound to `127.0.0.1`. Container-side ports are unchanged. `JOB=<slug> PORT_OFFSET=<n>` adds `n` to each host port for a parallel instance.
 
 ### Dev
 
-| Service                 | Port                       |
-| ----------------------- | -------------------------- |
-| Frontend (Vite + React) | 9997                       |
-| API (Elysia)            | 9996                       |
-| API Swagger docs        | http://localhost:9996/docs |
-| MariaDB (dev, internal) | 3306                       |
+| Service                 | Host port | URL                         |
+| ----------------------- | --------- | --------------------------- |
+| Frontend (Vite + React) | 10092     | http://localhost:10092      |
+| API (Elysia)            | 10093     | http://localhost:10093      |
+| API Swagger docs        | 10093     | http://localhost:10093/docs |
+| MariaDB (dev, internal) | -         | 3306 inside the pod only    |
 
 ### Prod
 
-| Service                  | Port                       |
-| ------------------------ | -------------------------- |
-| Frontend (Vite + React)  | 9999                       |
-| API (Elysia)             | 9995                       |
-| API Swagger docs         | http://localhost:9995/docs |
-| phpMyAdmin               | 9998                       |
-| MariaDB (prod, internal) | 3306                       |
+| Service                  | Host port | URL                         |
+| ------------------------ | --------- | --------------------------- |
+| Frontend (Vite + React)  | 10090     | http://localhost:10090      |
+| API (Elysia)             | 10091     | http://localhost:10091      |
+| API Swagger docs         | 10091     | http://localhost:10091/docs |
+| MariaDB (prod, internal) | -         | 3306 inside the pod only    |
 
 ## Container names
 

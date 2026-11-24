@@ -67,8 +67,8 @@ Operational strengths already in place:
 flowchart LR
   H[Host user session]
   P[Rootless Podman Pod]
-  FE["Frontend :9999"]
-  API["API :9995 internal"]
+  FE["Frontend :9999 (host 127.0.0.1:10090)"]
+  API["API :9995 (host 127.0.0.1:10091)"]
   DB["MariaDB :3306 internal"]
   W[Worker internal]
   E[.env secrets]
@@ -84,7 +84,7 @@ flowchart LR
   E --> DB
 ```
 
-Primary external exposure is the frontend host port (`9999`). API and DB remain internal to the pod network.
+Host exposure is limited to `127.0.0.1`: the frontend on port `10090` and the API on port `10091` (browser-visible because `VITE_API_URL` is baked into the bundle). The DB (3306) is never published and remains internal to the pod network.
 
 ---
 

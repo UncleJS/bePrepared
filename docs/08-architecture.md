@@ -94,27 +94,22 @@ bePrepared/
 
 [↑ TOC](#table-of-contents)
 
+```mermaid
+flowchart TB
+  subgraph Pod["Podman Pod: beprepared"]
+    FE["frontend<br/>Vite + React<br/>:9999"]
+    API["api<br/>Bun + Elysia<br/>:9995, /docs (Swagger)"]
+    W["worker<br/>Bun, every 15 min<br/>(no port)"]
+    DB[("MariaDB :3306")]
+    FE -->|"HTTP, direct API calls via VITE_API_URL"| API
+    API -->|Drizzle| DB
+    W -->|direct DB writes| DB
+  end
+  Host["Host 127.0.0.1"] -->|"10090 to :9999"| FE
+  Host -->|"10091 to :9995"| API
 ```
-┌─────────────────────────────────────────────────────────┐
-│                     Podman Pod: beprepared               │
-│                                                         │
-│  ┌──────────────┐   HTTP (9995)   ┌──────────────────┐  │
-│  │  frontend    │────────────────▶│     api           │  │
-│  │ Vite + React │  direct API     │  Bun + Elysia    │  │
-│  │  :9999       │  calls via      │  :9995            │  │
-│  └──────────────┘  VITE_API_URL   │  /docs (Swagger)  │  │
-│                                   └────────┬─────────┘  │
-│                                            │             │
-│  ┌──────────────┐                          │ Drizzle     │
-│  │  worker      │──────────────────────────┤             │
-│  │  Bun/15 min  │    direct DB writes      │             │
-│  │  (no port)   │                          │             │
-│  └──────────────┘                 ┌────────▼─────────┐  │
-│                                   │   MariaDB :3306   │  │
-│                                   └──────────────────┘  │
-└─────────────────────────────────────────────────────────┘
-        Exposed: :9999 (frontend)
-```
+
+Exposed on the host (bound to 127.0.0.1): frontend `10090` -> `:9999`, API `10091` -> `:9995`. MariaDB `:3306` is never published.
 
 The `api` and `worker` both connect directly to MariaDB via `mysql2` pool. The `frontend` SPA calls the `api` directly over HTTP using `VITE_API_URL` (no BFF proxy — the frontend is a pure client-side SPA).
 
@@ -126,39 +121,28 @@ The `api` and `worker` both connect directly to MariaDB via `mysql2` pool. The `
 
 ### Typical UI → API → DB flow
 
-```
-Browser (Vite SPA)
-  │
-  │  GET http://api:9995/planning/:householdId/shelter_in_place
-  │  Authorization: Bearer <jwt>    (stored in localStorage by AuthContext)
-  ▼
-Elysia planningRoute
-  │
-  │  resolvePlanningTotals(householdId, scenario, manualPeople?)
-  ▼
-policyEngine.ts
-  │  SELECT scenario_policies → household_policies → policy_defaults
-  │  SELECT household.target_people + profiles
-  ▼
-JSON response  →  Browser render (React)
+```mermaid
+sequenceDiagram
+  participant B as Browser (Vite SPA)
+  participant R as Elysia planningRoute
+  participant P as policyEngine.ts
+  participant D as MariaDB
+  B->>R: GET {VITE_API_URL}/planning/:householdId/shelter_in_place<br/>Authorization: Bearer <jwt> (localStorage, AuthContext)
+  R->>P: resolvePlanningTotals(householdId, scenario, manualPeople?)
+  P->>D: SELECT scenario_policies, household_policies, policy_defaults
+  P->>D: SELECT household.target_people + profiles
+  P-->>R: totals
+  R-->>B: JSON response, rendered by React
 ```
 
 ### Worker alert generation flow
 
-```
-Worker (every ~15 minutes by default)
-  │
-  ├── checkExpiryAlerts()
-  │     SELECT inventory_lots WHERE expires_at < now() + alert_upcoming_days
-  │     INSERT alerts (upsert on duplicate)
-  │
-  ├── checkReplacementDueAlerts()
-  │     SELECT inventory_lots WHERE next_replace_at < cutoff
-  │     INSERT alerts (upsert on duplicate)
-  │
-  └── checkMaintenanceDueAlerts()
-        SELECT maintenance_schedules WHERE next_due_at < cutoff
-        INSERT alerts (idempotent upsert by entity+category)
+```mermaid
+flowchart TD
+  W["Worker (every ~15 minutes by default)"]
+  W --> E["checkExpiryAlerts()<br/>SELECT inventory_lots WHERE expires_at < now() + alert_upcoming_days<br/>INSERT alerts (upsert on duplicate)"]
+  W --> R["checkReplacementDueAlerts()<br/>SELECT inventory_lots WHERE next_replace_at < cutoff<br/>INSERT alerts (upsert on duplicate)"]
+  W --> M["checkMaintenanceDueAlerts()<br/>SELECT maintenance_schedules WHERE next_due_at < cutoff<br/>INSERT alerts (idempotent upsert by entity+category)"]
 ```
 
 ---
@@ -171,12 +155,10 @@ Located at `api/src/lib/policyEngine.ts`. Implements two resolution chains:
 
 ### Policy value (three-tier)
 
-```
-1. scenario_policies  (household + scenario override)
-         ↓ if absent
-2. household_policies (household global override)
-         ↓ if absent
-3. policy_defaults    (system default)
+```mermaid
+flowchart TD
+  S["1. scenario_policies<br/>(household + scenario override)"] -->|if absent| H["2. household_policies<br/>(household global override)"]
+  H -->|if absent| D["3. policy_defaults<br/>(system default)"]
 ```
 
 Supported policy keys:
@@ -190,14 +172,11 @@ Supported policy keys:
 
 ### People count (four-tier)
 
-```
-1. manual session override  (query param ?people=N)
-         ↓ if absent
-2. scenario-bound profile   (profile.scenario_bound = active_scenario)
-         ↓ if absent
-3. active profile           (household.active_profile_id)
-         ↓ if absent
-4. household baseline       (household.target_people)
+```mermaid
+flowchart TD
+  A["1. manual session override<br/>(query param ?people=N)"] -->|if absent| B["2. scenario-bound profile<br/>(profile.scenario_bound = active_scenario)"]
+  B -->|if absent| C["3. active profile<br/>(household.active_profile_id)"]
+  C -->|if absent| D["4. household baseline<br/>(household.target_people)"]
 ```
 
 `resolvePlanningTotals()` multiplies effective values across four time horizons: **72 h**, **14 d**, **30 d**, **90 d**.
@@ -256,7 +235,7 @@ systemctl --user status beprepared-api
 journalctl --user -u beprepared-api -f
 ```
 
-Only **port 9999** (frontend) is published to the host. The API (9995) and DB (3306) are internal to the pod network.
+The frontend (host `127.0.0.1:10090`, container 9999) and the API (host `127.0.0.1:10091`, container 9995) are published to the host; the API is browser-visible because `VITE_API_URL` is baked into the frontend bundle. The DB (3306) is never published and stays internal to the pod network.
 
 See `docs/11-operations-podman.md` for full operational runbook.
 
