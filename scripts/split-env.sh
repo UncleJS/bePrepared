@@ -66,6 +66,7 @@ write_file "$PROJECT_ROOT/.env.frontend" \
   PORT HOST
 
 # An empty CORS_ORIGINS defaults to this instance's frontend host port.
+warn_port_mismatch CORS_ORIGINS "$(env_get CORS_ORIGINS)" "$FRONTEND_HOST_PORT"
 if ! grep -q '^CORS_ORIGINS=' "$PROJECT_ROOT/.env.api"; then
   echo "CORS_ORIGINS=$(default_cors_origins)" >> "$PROJECT_ROOT/.env.api"
 fi

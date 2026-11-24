@@ -29,9 +29,15 @@ if [[ -n "$JOB" && ! "$JOB" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
   echo "ERROR: JOB must be lowercase letters, digits and dashes (got: $JOB)" >&2
   exit 1
 fi
+# A slug that starts with a name part (beprepared-dev + -db ...) would produce
+# names of the main install or of another instance.
+if [[ "$JOB" =~ ^(beprepared|pod|db|api|worker|frontend|dev|volume)(-|$) ]]; then
+  echo "ERROR: JOB must not start with a bePrepared name part (got: $JOB)" >&2
+  exit 1
+fi
 PORT_OFFSET="${PORT_OFFSET:-0}"
-if [[ ! "$PORT_OFFSET" =~ ^[0-9]+$ ]]; then
-  echo "ERROR: PORT_OFFSET must be a non-negative integer (got: $PORT_OFFSET)" >&2
+if [[ ! "$PORT_OFFSET" =~ ^(0|[1-9][0-9]{0,4})$ ]] || (( PORT_OFFSET > 55000 )); then
+  echo "ERROR: PORT_OFFSET must be an integer from 0 to 55000 (got: $PORT_OFFSET)" >&2
   exit 1
 fi
 SUFFIX="${JOB:+-$JOB}"
@@ -137,15 +143,18 @@ render_unit() {
   shift 2
   local args=()
   mapfile -t args < <(name_sed_args)
-  local dest
+  local dest repo_dir
   dest="$dest_dir/$(unit_file_name "$(basename "$src")")"
-  sed -E \
-    -e "s|%%REPO_DIR%%|${PROJECT_ROOT}|g" \
-    -e "s|@FRONTEND_HOST_PORT@|${FRONTEND_HOST_PORT}|g" \
-    -e "s|@API_HOST_PORT@|${API_HOST_PORT}|g" \
-    -e "s|@DEV_FRONTEND_HOST_PORT@|${DEV_FRONTEND_HOST_PORT}|g" \
-    -e "s|@DEV_API_HOST_PORT@|${DEV_API_HOST_PORT}|g" \
-    "${args[@]}" "$@" "$src" > "$dest"
+  # Names first, then the repo path, so a path part is never renamed.
+  repo_dir="$(printf '%s' "$PROJECT_ROOT" | sed -e 's/[|&\\]/\\&/g')"
+  { if [[ "${#args[@]}" -gt 0 ]]; then sed -E "${args[@]}" "$src"; else cat "$src"; fi; } \
+    | sed -E \
+        -e "s|%%REPO_DIR%%|${repo_dir}|g" \
+        -e "s|@FRONTEND_HOST_PORT@|${FRONTEND_HOST_PORT}|g" \
+        -e "s|@API_HOST_PORT@|${API_HOST_PORT}|g" \
+        -e "s|@DEV_FRONTEND_HOST_PORT@|${DEV_FRONTEND_HOST_PORT}|g" \
+        -e "s|@DEV_API_HOST_PORT@|${DEV_API_HOST_PORT}|g" \
+        "$@" > "$dest" || return 1
   echo "$dest"
 }
 
@@ -158,6 +167,21 @@ env_get() {
 # Browser-facing defaults for this instance, used when .env leaves them empty.
 default_vite_api_url() { echo "http://localhost:${API_HOST_PORT}"; }
 default_cors_origins() { echo "http://localhost:${FRONTEND_HOST_PORT}"; }
+
+# Warn when an explicit .env URL points at a port other than this instance's
+# host port (e.g. an .env copied from an older install or another instance).
+# Usage: warn_port_mismatch KEY "value" expected_port
+warn_port_mismatch() {
+  local key="$1" value="$2" want="$3" url urls
+  [[ -z "$value" ]] && return 0
+  IFS=',' read -ra urls <<< "$value"
+  for url in "${urls[@]}"; do
+    if [[ "$url" =~ ^https?://(localhost|127\.0\.0\.1):([0-9]+) && "${BASH_REMATCH[2]}" != "$want" ]]; then
+      echo "WARNING: .env $key=$url uses port ${BASH_REMATCH[2]}, but this instance publishes $want." >&2
+      echo "         Leave $key empty in .env to use http://localhost:$want." >&2
+    fi
+  done
+}
 
 # ── Shared steps ──────────────────────────────────────────────────────────────
 
@@ -173,23 +197,28 @@ worker_health_mmin() {
 
 # Copy deploy/quadlet/* (prod) into the systemd user dir, rendered for this instance.
 install_prod_units() {
-  local mmin f
+  local mmin f dest
   mmin="$(worker_health_mmin)"
   mkdir -p "$QUADLET_DIR"
   for f in "$PROJECT_ROOT/deploy/quadlet/"*.pod "$PROJECT_ROOT/deploy/quadlet/"*.container \
            "$PROJECT_ROOT/deploy/quadlet/"*.volume; do
-    echo "    $(render_unit "$f" "$QUADLET_DIR" -e "s|%%WORKER_HEALTH_MMIN%%|${mmin}|g")"
+    [[ -e "$f" ]] || continue
+    dest="$(render_unit "$f" "$QUADLET_DIR" -e "s|%%WORKER_HEALTH_MMIN%%|${mmin}|g")" \
+      || { echo "ERROR: could not render $f" >&2; return 1; }
+    echo "    $dest"
   done
   echo "    (worker health window: ${mmin} min)"
 }
 
 # Copy .quadlet/* (dev) into the systemd user dir, rendered for this instance.
 install_dev_units() {
-  local f
+  local f dest
   mkdir -p "$QUADLET_DIR"
   for f in "$PROJECT_ROOT/.quadlet/"*.pod "$PROJECT_ROOT/.quadlet/"*.container \
            "$PROJECT_ROOT/.quadlet/"*.volume; do
-    echo "    $(render_unit "$f" "$QUADLET_DIR")"
+    [[ -e "$f" ]] || continue
+    dest="$(render_unit "$f" "$QUADLET_DIR")" || { echo "ERROR: could not render $f" >&2; return 1; }
+    echo "    $dest"
   done
 }
 
@@ -211,6 +240,7 @@ build_image() {
     frontend)
       # Vite bakes the browser-facing API origin into the bundle at build time.
       vite="$(env_get VITE_API_URL)"
+      warn_port_mismatch VITE_API_URL "$vite" "$API_HOST_PORT"
       vite="${vite:-$(default_vite_api_url)}"
       echo "    VITE_API_URL=$vite (baked into the frontend bundle)"
       podman build --label "app=beprepared${SUFFIX}" --build-arg "VITE_API_URL=$vite" \

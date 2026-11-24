@@ -118,11 +118,23 @@ podman image prune -f --filter "label=app=beprepared${SUFFIX}" >/dev/null 2>&1 |
 if [[ "$KEEP_BASE" == "true" ]]; then
   echo "==> Base images kept (--keep-base-images): ${BASE_IMAGES[*]}"
 else
-  echo "==> Removing base images not used by any container..."
+  echo "==> Removing base images not used by any container or other installed unit..."
   for img in $(printf '%s\n' "${BASE_IMAGES[@]}" | sort -u); do
     podman image exists "$img" || continue
+    # Quadlet containers vanish when stopped, so also check the installed units
+    # of other instances (main or other JOB copies) that still name the image.
+    other_units=""
+    if [[ -d "$QUADLET_DIR" ]]; then
+      other_units="$(grep -lxF "Image=$img" "$QUADLET_DIR"/*.container 2>/dev/null \
+        | while read -r u; do
+            n="$(basename "$u")"
+            printf '%s\n' "${UNIT_FILES[@]}" | grep -qxF "$n" || echo "$n"
+          done || true)"
+    fi
     if [[ -n "$(podman ps -a -q --filter "ancestor=$img")" ]]; then
       echo "    kept (in use by another container): $img"
+    elif [[ -n "$other_units" ]]; then
+      echo "    kept (named by other installed units: $(echo $other_units)): $img"
     else
       podman rmi "$img" >/dev/null 2>&1 && echo "    removed: $img" || echo "    kept (still referenced): $img"
     fi
@@ -206,7 +218,7 @@ while read -r n; do
 done < <(podman network ls --format '{{.Name}}' | grep -xE "(systemd-)?beprepared(-dev)?${SUFFIX}" || true)
 while read -r s; do
   if [[ -n "$s" ]]; then report "secret $s"; fi
-done < <(podman secret ls --format '{{.Name}}' | grep -xE "beprepared(-[a-z]+)*${SUFFIX}" || true)
+done < <(podman secret ls --format '{{.Name}}' | grep -xE "beprepared(-dev)?(-db|-api|-worker|-frontend)?${SUFFIX}" || true)
 
 if [[ "$left" -gt 0 ]]; then
   echo "==> Uninstall finished with ${left} leftover(s)."
