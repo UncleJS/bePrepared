@@ -235,17 +235,17 @@ all_unit_files() {
 build_image() {
   local svc="$1" vite
   case "$svc" in
-    api)    podman build --label "app=beprepared${SUFFIX}" -f "$PROJECT_ROOT/deploy/Containerfile.api" -t "$API_IMAGE" "$PROJECT_ROOT" ;;
-    worker) podman build --label "app=beprepared${SUFFIX}" -f "$PROJECT_ROOT/deploy/Containerfile.worker" -t "$WORKER_IMAGE" "$PROJECT_ROOT" ;;
+    api)    podman build --label "app=beprepared${SUFFIX}" --build-arg "APP_LABEL=beprepared${SUFFIX}" -f "$PROJECT_ROOT/deploy/Containerfile.api" -t "$API_IMAGE" "$PROJECT_ROOT" ;;
+    worker) podman build --label "app=beprepared${SUFFIX}" --build-arg "APP_LABEL=beprepared${SUFFIX}" -f "$PROJECT_ROOT/deploy/Containerfile.worker" -t "$WORKER_IMAGE" "$PROJECT_ROOT" ;;
     frontend)
       # Vite bakes the browser-facing API origin into the bundle at build time.
       vite="$(env_get VITE_API_URL)"
       warn_port_mismatch VITE_API_URL "$vite" "$API_HOST_PORT"
       vite="${vite:-$(default_vite_api_url)}"
       echo "    VITE_API_URL=$vite (baked into the frontend bundle)"
-      podman build --label "app=beprepared${SUFFIX}" --build-arg "VITE_API_URL=$vite" \
+      podman build --label "app=beprepared${SUFFIX}" --build-arg "APP_LABEL=beprepared${SUFFIX}" --build-arg "VITE_API_URL=$vite" \
         -f "$PROJECT_ROOT/deploy/Containerfile.frontend" -t "$FRONTEND_IMAGE" "$PROJECT_ROOT" ;;
-    dev)    podman build --label "app=beprepared${SUFFIX}" -f "$PROJECT_ROOT/Containerfile.dev" -t "$DEV_IMAGE" "$PROJECT_ROOT" ;;
+    dev)    podman build --label "app=beprepared${SUFFIX}" --build-arg "APP_LABEL=beprepared${SUFFIX}" -f "$PROJECT_ROOT/Containerfile.dev" -t "$DEV_IMAGE" "$PROJECT_ROOT" ;;
     *) echo "ERROR: unknown image: $svc (valid: api, worker, frontend, dev)" >&2; return 1 ;;
   esac
 }

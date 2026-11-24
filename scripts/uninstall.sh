@@ -112,8 +112,9 @@ for img in "${IMAGES[@]}"; do
     podman rmi -f "$img" >/dev/null && echo "    removed: $img"
   fi
 done
-# Dangling layers left by these builds (tagged with this instance's label).
-podman image prune -f --filter "label=app=beprepared${SUFFIX}" >/dev/null 2>&1 || true
+# Build cache layers of these builds (every stage carries this instance's
+# label). -a also removes untagged intermediate layers no image uses.
+podman image prune -a -f --filter "label=app=beprepared${SUFFIX}" >/dev/null 2>&1 || true
 
 if [[ "$KEEP_BASE" == "true" ]]; then
   echo "==> Base images kept (--keep-base-images): ${BASE_IMAGES[*]}"
