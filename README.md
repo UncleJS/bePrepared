@@ -77,7 +77,9 @@ All host ports live in the registered range **10090–10099** (00_repoMan regist
 
 ### Parallel instances
 
-`JOB=<slug> PORT_OFFSET=<n>` before any script runs a separate copy: every name gets the suffix `-<slug>` and `<n>` is added to each host port. For example, `JOB=demo PORT_OFFSET=1000 ./scripts/install.sh` serves its frontend on 11090 and its API on 11091. `JOB=demo ./scripts/uninstall.sh --purge --remove-quadlets` removes only that copy.
+`JOB=<slug> PORT_OFFSET=<n>` before any script runs a separate copy: every name gets the suffix `-<slug>` and `<n>` is added to each host port. For example, `JOB=demo PORT_OFFSET=1000 ./scripts/install.sh` serves its frontend on 11090 and its API on 11091. `JOB=demo ./scripts/uninstall.sh --purge --remove-quadlets` removes only that copy. The slug may not start with a name part (`dev`, `db`, `api`, `worker`, `frontend`, `pod`, `volume`, `beprepared`).
+
+An `.env` made from an older `.env.example` may still set `VITE_API_URL=http://localhost:9995` and `CORS_ORIGINS=http://localhost:9999`. Leave both empty so they follow this instance's ports; `build.sh` and `split-env.sh` warn when they point elsewhere. Then run `./scripts/update.sh` to rebuild the frontend with the new API URL.
 
 [↑ Back to TOC](#table-of-contents)
 
