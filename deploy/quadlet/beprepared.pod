@@ -1,12 +1,16 @@
 # bePrepared — Podman Pod definition
 # Quadlet file: ~/.config/containers/systemd/beprepared.pod
+#
+# Host ports come from scripts/common.sh (registered range 10090-10099) and are
+# filled in by scripts/install.sh. Both are bound to loopback only.
 
 [Pod]
 PodName=beprepared
-# Publish frontend port to the host
-PublishPort=127.0.0.1:9999:9999
-# Publish API port to the host (browser-visible; VITE_API_URL is baked to this address)
-PublishPort=127.0.0.1:9995:9995
+# Frontend: host 127.0.0.1:FRONTEND_HOST_PORT (10090) -> container 9999
+PublishPort=127.0.0.1:@FRONTEND_HOST_PORT@:9999
+# API: host 127.0.0.1:API_HOST_PORT (10091) -> container 9995
+# (browser-visible; VITE_API_URL is baked to this address)
+PublishPort=127.0.0.1:@API_HOST_PORT@:9995
 
 [Service]
 ExecStartPre=/bin/sleep 60

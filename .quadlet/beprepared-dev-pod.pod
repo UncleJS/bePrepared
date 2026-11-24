@@ -1,11 +1,14 @@
 # bePrepared — dev pod
 # Quadlet file: copy to ~/.config/containers/systemd/beprepared-dev-pod.pod
 # (or use scripts/dev.sh which handles this automatically)
+#
+# Host ports come from scripts/common.sh (registered range 10090-10099) and are
+# filled in by scripts/dev.sh. Both are bound to loopback only.
 
 [Pod]
 PodName=beprepared-dev
 
-# API port (dev host:9996 → container:9995; prod API is internal-only at 9995)
-PublishPort=9996:9995
-# Frontend dev server (Vite binds :9999 internally, mapped to host:9997)
-PublishPort=9997:9999
+# API: host 127.0.0.1:DEV_API_HOST_PORT (10093) -> container 9995
+PublishPort=127.0.0.1:@DEV_API_HOST_PORT@:9995
+# Frontend dev server: host 127.0.0.1:DEV_FRONTEND_HOST_PORT (10092) -> Vite on container 9999
+PublishPort=127.0.0.1:@DEV_FRONTEND_HOST_PORT@:9999

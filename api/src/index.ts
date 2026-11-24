@@ -30,7 +30,7 @@ const AUTH_ENABLED = (process.env.AUTH_ENABLED ?? "true") === "true";
 const API_AUTH_SECRET = process.env.API_AUTH_SECRET ?? process.env.AUTH_SECRET;
 const ALLOW_LOCALHOST_CORS_IN_PRODUCTION =
   (process.env.ALLOW_LOCALHOST_CORS_IN_PRODUCTION ?? "false") === "true";
-const CORS_ORIGINS = (process.env.CORS_ORIGINS ?? "http://localhost:9997")
+const CORS_ORIGINS = (process.env.CORS_ORIGINS ?? "http://localhost:10092")
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);

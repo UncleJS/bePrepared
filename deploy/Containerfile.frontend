@@ -24,7 +24,7 @@ COPY frontend/src                 ./frontend/src
 RUN bun install --frozen-lockfile
 
 # Inject build-time API URL (browser-visible — must be set at image build time)
-ARG VITE_API_URL=http://localhost:9995
+ARG VITE_API_URL=http://localhost:10091
 ENV VITE_API_URL=$VITE_API_URL
 ENV NODE_ENV=production
 
