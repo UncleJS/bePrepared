@@ -40,6 +40,8 @@
 # Run from the project root.
 # =============================================================================
 set -euo pipefail
+# shellcheck source=scripts/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 # ── Args ──────────────────────────────────────────────────────────────────────
 # Accept an optional service name to narrow the restart target. Defaults to
@@ -58,7 +60,9 @@ for arg in "$@"; do
       echo "  frontend  Restart only beprepared-frontend"
       echo "  db        Restart only beprepared-db"
       echo ""
-      echo "  No argument restarts the full pod (beprepared-pod)."
+      echo "  No argument restarts the full pod (stop.sh, then start.sh)."
+      echo ""
+      echo "Env: JOB=<slug> PORT_OFFSET=<n> restart a parallel instance."
       echo ""
       echo "Examples:"
       echo "  ./scripts/restart.sh           # restart full pod"
@@ -74,11 +78,12 @@ done
 # handles the stop→start cycle and respects the unit's RestartSec= setting.
 
 if [[ -z "$TARGET" ]]; then
-  UNIT="beprepared-pod"
-else
-  UNIT="beprepared-${TARGET}"
+  "$(dirname "${BASH_SOURCE[0]}")/stop.sh"
+  "$(dirname "${BASH_SOURCE[0]}")/start.sh"
+  exit 0
 fi
 
+UNIT="beprepared-${TARGET}${SUFFIX}"
 echo "==> Restarting ${UNIT}..."
 systemctl --user restart "$UNIT"
 echo "==> Restarted: ${UNIT}"

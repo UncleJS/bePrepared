@@ -77,15 +77,15 @@ bun run db:seed
 # code, which in turn marks the systemd unit as failed.
 #
 # Port mapping (container → host):
-#   API      9995 → 9996
-#   Frontend 9999 → 9997
+#   API      9995 → host 10093 (DEV_API_HOST_PORT)
+#   Frontend 9999 → host 10092 (DEV_FRONTEND_HOST_PORT)
 #   Worker   (no port — processes background jobs from the DB queue)
 
-echo "[start-dev] Starting API (container:9995 → host:9996)..."
+echo "[start-dev] Starting API (container:9995 → host DEV_API_HOST_PORT, default 10093)..."
 bun run dev:api &
 API_PID=$!
 
-echo "[start-dev] Starting frontend via Vite (container:9999 → host:9997)..."
+echo "[start-dev] Starting frontend via Vite (container:9999 → host DEV_FRONTEND_HOST_PORT, default 10092)..."
 bun run dev:frontend &
 FRONTEND_PID=$!
 
@@ -94,9 +94,8 @@ bun run dev:worker &
 WORKER_PID=$!
 
 echo "[start-dev] All servers running."
-echo "[start-dev]   API       → http://localhost:9996"
-echo "[start-dev]   Swagger   → http://localhost:9996/docs"
-echo "[start-dev]   Frontend  → http://localhost:9997"
+echo "[start-dev]   Host URLs are printed by ./scripts/dev.sh (defaults:"
+echo "[start-dev]   frontend http://localhost:10092, API http://localhost:10093)."
 
 # ── Wait ──────────────────────────────────────────────────────────────────────
 # Block until all three child processes exit. `wait <pids>` returns the exit

@@ -1,260 +1,215 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
 # =============================================================================
-# uninstall.sh — Tear down the bePrepared pod and clean up systemd units
+# uninstall.sh — Remove everything bePrepared created to build and run
 # =============================================================================
 #
 # PURPOSE
-#   Fully removes the bePrepared installation from the current user's systemd
-#   session. Stops and disables all units, removes Podman runtime artifacts
-#   (pods and containers), deletes Quadlet unit files from the systemd
-#   directory, and reloads the daemon. Data volumes and container images are
-#   kept by default to prevent accidental data loss — pass explicit flags to
-#   remove them.
+#   Stops the prod and dev stacks and removes what was needed to build and run
+#   them. Covers both stacks in one run. Safe to call repeatedly.
 #
-#   Covers both the prod stack and the dev stack in one run. Safe to call
-#   repeatedly; missing units and containers are silently skipped.
+# REMOVED BY DEFAULT
+#   - systemd user services (stopped, failed state cleared)
+#   - containers and pods (prod + dev, including infra containers)
+#   - images built by the repo (api, worker, frontend, dev) and their
+#     dangling build layers
+#   - base images pulled for the repo (mariadb, bun) unless a container
+#     still uses them
+#   - the generated per-service env files (.env.db, .env.api, .env.worker,
+#     .env.frontend); the operator's .env is kept
 #
-# PREREQUISITES
-#   - systemd user session active
-#   - Podman available
-#   - No other processes depending on bePrepared volumes (or use --remove-volumes)
+# KEPT BY DEFAULT (see flags)
+#   - named volumes (database data)
+#   - Quadlet units in ~/.config/containers/systemd/
 #
-# PHASES
-#   1. Args            — parse --yes / --remove-volumes / --remove-images;
-#                        handle -h/--help
-#   2. Stop            — systemctl stop all known units (errors suppressed)
-#   3. Disable         — systemctl disable all known units (errors suppressed)
-#   4. Runtime cleanup — podman pod rm + podman rm for all known containers
-#   5. Reset failed    — clear systemd failed state for all known units
-#   6. Unit file removal — rm Quadlet files from ~/.config/containers/systemd/
-#   7. systemd reload  — daemon-reload so systemd forgets the removed units
-#   8. Volumes         — podman volume rm (only with --remove-volumes; DATA LOSS)
-#   9. Images          — podman rmi (only with --remove-images or interactive y)
-#
-# FLAGS / ENV VARS
-#   --yes              Skip all interactive confirmation prompts (CI / scripted use)
-#   --remove-volumes   Also delete named Podman volumes — DESTROYS ALL DB DATA
-#                      Volumes: systemd-beprepared-db, systemd-beprepared-dev,
-#                               systemd-beprepared-dev-db
-#   --remove-images    Also remove all local bePrepared container images
-#                      without prompting (implies --yes for the image step)
+# FLAGS
+#   --purge            Also delete the named volumes (DATA LOSS)
+#   --remove-quadlets  Also delete the Quadlet units and run daemon-reload
+#   --keep-base-images Keep the pulled base images (mariadb, bun)
+#   --remove-volumes   Old name for --purge
+#   --remove-images    Accepted for compatibility (images are removed by default)
+#   --yes              Accepted for compatibility (the script never prompts)
 #   -h, --help         Print this help and exit
 #
-#   (no env vars — unit and container names are hard-coded constants)
+# ENV VARS
+#   JOB=<slug>         Remove only that parallel instance (names with -<slug>)
 #
-# USAGE
-#   ./scripts/uninstall.sh [--yes] [--remove-volumes] [--remove-images]
-#
-# EXAMPLES
-#   ./scripts/uninstall.sh                               # safe uninstall, keep data
-#   ./scripts/uninstall.sh --yes                         # non-interactive, keep data
-#   ./scripts/uninstall.sh --yes --remove-volumes        # full wipe including DB data
-#   ./scripts/uninstall.sh --yes --remove-volumes --remove-images  # complete cleanup
-#
-# Run from the project root.
+# EXIT CODE
+#   Non-zero if anything that should be gone is still there at the end.
 # =============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-QUADLET_DIR="$HOME/.config/containers/systemd"
-AUTO_YES=false
-REMOVE_VOLUMES=false
-REMOVE_IMAGES=false
+# shellcheck source=scripts/common.sh
+source "$SCRIPT_DIR/common.sh"
 
-# Known units — prod first, then dev. Used for stop/disable/reset-failed.
-PROJECT_UNITS=(
-  # prod
-  beprepared-pod
-  beprepared-db
-  beprepared-api
-  beprepared-worker
-  beprepared-frontend
-  beprepared-db-volume
-  # dev
-  beprepared-dev-pod
-  beprepared-dev
-  beprepared-dev-db
-  beprepared-dev-db-volume
-  beprepared-dev-volume
-)
+PURGE=false
+REMOVE_QUADLETS=false
+KEEP_BASE=false
 
-# Quadlet files to remove from QUADLET_DIR.
-PROJECT_UNIT_FILES=(
-  # prod
-  beprepared.pod
-  beprepared-db.container
-  beprepared-api.container
-  beprepared-worker.container
-  beprepared-frontend.container
-  beprepared-db.volume
-  # dev
-  beprepared-dev-pod.pod
-  beprepared-dev.container
-  beprepared-dev-db.container
-  beprepared-dev-db.volume
-  beprepared-dev.volume
-)
+usage() {
+  cat <<EOF
+Usage: ./scripts/uninstall.sh [--purge] [--remove-quadlets] [--keep-base-images]
 
-PROJECT_CONTAINERS=(
-  beprepared-db beprepared-api beprepared-worker beprepared-frontend
-  beprepared-dev beprepared-dev-db
-)
-PROJECT_IMAGES=(
-  localhost/beprepared-api:latest
-  localhost/beprepared-worker:latest
-  localhost/beprepared-frontend:latest
-  localhost/beprepared-dev:latest
-)
-PROJECT_VOLUMES=(
-  systemd-beprepared-db
-  systemd-beprepared-dev
-  systemd-beprepared-dev-db
-)
+Stops bePrepared (prod + dev) and removes its services, containers, pods,
+built images, pulled base images (unless in use) and generated env files.
 
-# ── Args ──────────────────────────────────────────────────────────────────────
-# All flags are optional. Parse them before doing any work so --help exits
-# cleanly and destructive flags are clearly visible before execution starts.
+Options:
+  --purge             Also delete the named volumes (DATA LOSS)
+  --remove-quadlets   Also delete the Quadlet units from $QUADLET_DIR
+  --keep-base-images  Keep the pulled base images (mariadb, bun)
+  -h, --help          Show this help message
+
+Env: JOB=<slug> removes only that parallel instance.
+--purge --remove-quadlets leaves nothing of this instance behind.
+EOF
+}
 
 for arg in "$@"; do
   case "$arg" in
-    --yes)            AUTO_YES=true ;;
-    --remove-volumes) REMOVE_VOLUMES=true ;;
-    --remove-images)  REMOVE_IMAGES=true ;;
-    -h|--help)
-      echo "Usage: ./scripts/uninstall.sh [--yes] [--remove-volumes] [--remove-images]"
-      echo ""
-      echo "Options:"
-      echo "  --yes             Skip all confirmation prompts (non-interactive)"
-      echo "  --remove-volumes  Also delete all bePrepared Podman volumes (DATA LOSS)"
-      echo "                    (systemd-beprepared-db, systemd-beprepared-dev, systemd-beprepared-dev-db)"
-      echo "  --remove-images   Also remove local beprepared container images"
-      echo "  -h, --help        Show this help message"
-      exit 0
-      ;;
-    *) echo "Unknown argument: $arg"; exit 1 ;;
+    --purge|--remove-volumes) PURGE=true ;;
+    --remove-quadlets)        REMOVE_QUADLETS=true ;;
+    --keep-base-images)       KEEP_BASE=true ;;
+    --remove-images|--yes)    ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Unknown argument: $arg"; usage; exit 1 ;;
   esac
 done
 
-confirm() {
-  local prompt="$1"
-  if [[ "$AUTO_YES" == "true" ]]; then
-    echo "$prompt [auto-yes]"
-    return 0
+SERVICES=("${PROD_SERVICES[@]}" "${DEV_SERVICES[@]}"
+          "beprepared-db${SUFFIX}-volume" "beprepared-dev${SUFFIX}-volume" "beprepared-dev-db${SUFFIX}-volume")
+CONTAINERS=("$DB_CTR" "$API_CTR" "$WORKER_CTR" "$FRONTEND_CTR" "$DEV_CTR" "$DEV_DB_CTR")
+PODS=("$POD_NAME" "$DEV_POD_NAME")
+IMAGES=("$API_IMAGE" "$WORKER_IMAGE" "$FRONTEND_IMAGE" "$DEV_IMAGE")
+BASE_IMAGES=("$DB_IMAGE" "$DEV_DB_IMAGE" "$BUN_BASE_IMAGE" "$DEV_BASE_IMAGE")
+VOLUMES=("$DB_VOLUME" "$DEV_VOLUME" "$DEV_DB_VOLUME")
+mapfile -t UNIT_FILES < <(all_unit_files)
+
+echo "==> bePrepared uninstall.sh (instance: ${JOB:-main})"
+
+echo "==> Stopping services..."
+for unit in "${SERVICES[@]}"; do
+  systemctl --user stop "$unit" >/dev/null 2>&1 || true
+done
+
+echo "==> Removing containers and pods..."
+for ctr in "${CONTAINERS[@]}"; do
+  podman rm -f --ignore "$ctr" >/dev/null 2>&1 || true
+done
+for pod in "${PODS[@]}"; do
+  podman pod rm -f --ignore "$pod" >/dev/null 2>&1 || true
+done
+
+echo "==> Clearing failed systemd state..."
+for unit in "${SERVICES[@]}"; do
+  systemctl --user reset-failed "$unit" >/dev/null 2>&1 || true
+done
+
+echo "==> Removing built images..."
+for img in "${IMAGES[@]}"; do
+  if podman image exists "$img"; then
+    podman rmi -f "$img" >/dev/null && echo "    removed: $img"
   fi
-  read -r -p "$prompt [y/N] " reply
-  [[ "$reply" =~ ^[Yy]$ ]]
-}
+done
+# Dangling layers left by these builds (tagged with this instance's label).
+podman image prune -f --filter "label=app=beprepared${SUFFIX}" >/dev/null 2>&1 || true
 
-echo "==> bePrepared uninstall.sh"
-echo ""
-
-# ── Stop ──────────────────────────────────────────────────────────────────────
-# Gracefully stop every known unit. Errors are suppressed because units may
-# already be stopped or may never have been started.
-
-stop_units() {
-  echo "==> Stopping systemd user units..."
-  for unit in "${PROJECT_UNITS[@]}"; do
-    systemctl --user stop "$unit" >/dev/null 2>&1 || true
-  done
-}
-
-# ── Disable ───────────────────────────────────────────────────────────────────
-# Prevent units from auto-starting on next login. Errors are suppressed for
-# the same reason as stop.
-
-disable_units() {
-  echo "==> Disabling systemd user units..."
-  for unit in "${PROJECT_UNITS[@]}"; do
-    systemctl --user disable "$unit" >/dev/null 2>&1 || true
-  done
-}
-
-# ── Runtime cleanup ───────────────────────────────────────────────────────────
-# Remove Podman pods and containers that may have been left behind after
-# systemd stopped the units. Errors are suppressed for missing containers.
-
-remove_runtime() {
-  echo "==> Removing Podman runtime artifacts..."
-  podman pod rm -f beprepared >/dev/null 2>&1 || true
-  podman pod rm -f beprepared-dev >/dev/null 2>&1 || true
-  for container in "${PROJECT_CONTAINERS[@]}"; do
-    podman rm -f "$container" >/dev/null 2>&1 || true
-  done
-}
-
-# ── Reset failed ──────────────────────────────────────────────────────────────
-# Clear the failed state from systemd's unit cache. Without this, a future
-# install.sh / start.sh would be blocked by stale failed-state records.
-
-reset_failed_units() {
-  echo "==> Clearing systemd failed state..."
-  for unit in "${PROJECT_UNITS[@]}"; do
-    systemctl --user reset-failed "$unit" >/dev/null 2>&1 || true
-  done
-}
-
-# ── Unit file removal ─────────────────────────────────────────────────────────
-# Delete Quadlet unit files from the systemd user-unit directory. A count is
-# printed so it's obvious if files were already removed by a prior run.
-
-remove_unit_files() {
-  echo "==> Removing Quadlet units from $QUADLET_DIR..."
-  local removed=0
-  for file in "${PROJECT_UNIT_FILES[@]}"; do
-    if [[ -f "$QUADLET_DIR/$file" ]]; then
-      rm -f "$QUADLET_DIR/$file"
-      echo "    removed: $file"
-      removed=$((removed + 1))
+if [[ "$KEEP_BASE" == "true" ]]; then
+  echo "==> Base images kept (--keep-base-images): ${BASE_IMAGES[*]}"
+else
+  echo "==> Removing base images not used by any container..."
+  for img in $(printf '%s\n' "${BASE_IMAGES[@]}" | sort -u); do
+    podman image exists "$img" || continue
+    if [[ -n "$(podman ps -a -q --filter "ancestor=$img")" ]]; then
+      echo "    kept (in use by another container): $img"
+    else
+      podman rmi "$img" >/dev/null 2>&1 && echo "    removed: $img" || echo "    kept (still referenced): $img"
     fi
   done
-  if [[ "$removed" -eq 0 ]]; then
-    echo "    (no units found — already removed?)"
+fi
+
+echo "==> Removing generated env files..."
+for f in "${GENERATED_ENV_FILES[@]}"; do
+  if [[ -f "$PROJECT_ROOT/$f" ]]; then
+    rm -f "${PROJECT_ROOT:?}/$f"
+    echo "    removed: $f"
   fi
-}
+done
 
-stop_units
-disable_units
-remove_runtime
-reset_failed_units
-remove_unit_files
-
-# ── systemd reload ────────────────────────────────────────────────────────────
-# Reload after removing unit files so systemd no longer shows the units in
-# `systemctl --user list-units`.
-
-echo "==> Reloading systemd user daemon..."
-systemctl --user daemon-reload
-
-# ── Volumes ───────────────────────────────────────────────────────────────────
-# Named volumes are skipped by default to protect DB data. Pass --remove-volumes
-# to delete them. This is IRREVERSIBLE — there is no automated restore path.
-
-if [[ "$REMOVE_VOLUMES" == "true" ]]; then
-  echo "==> Removing named volumes..."
-  for volume in "${PROJECT_VOLUMES[@]}"; do
-    podman volume rm -f "$volume" >/dev/null 2>&1 && echo "    removed: $volume" || echo "    (not found: $volume)"
+if [[ "$PURGE" == "true" ]]; then
+  echo "==> Removing named volumes (--purge)..."
+  for vol in "${VOLUMES[@]}"; do
+    if podman volume exists "$vol"; then
+      podman volume rm -f "$vol" >/dev/null && echo "    removed: $vol"
+    fi
   done
 else
-  echo "==> Volumes kept (systemd-beprepared-db, systemd-beprepared-dev, systemd-beprepared-dev-db)."
-  echo "    Pass --remove-volumes to delete them (DATA LOSS — no automated restore)."
+  echo "==> Volumes kept: ${VOLUMES[*]}"
+  echo "    Pass --purge to delete them (DATA LOSS)."
 fi
 
-# ── Images ────────────────────────────────────────────────────────────────────
-# Container images are large and can be rebuilt from source, so they are
-# removed only when --remove-images is set. --yes does not imply image removal.
-
-if [[ "$REMOVE_IMAGES" == "true" ]]; then
-  echo "==> Removing container images..."
-  for img in "${PROJECT_IMAGES[@]}"; do
-    podman rmi "$img" 2>/dev/null && echo "    removed: $img" || echo "    (not found: $img)"
+if [[ "$REMOVE_QUADLETS" == "true" ]]; then
+  echo "==> Removing Quadlet units from $QUADLET_DIR (--remove-quadlets)..."
+  for f in "${UNIT_FILES[@]}"; do
+    if [[ -f "$QUADLET_DIR/$f" ]]; then
+      rm -f "${QUADLET_DIR:?}/$f"
+      echo "    removed: $f"
+    fi
+  done
+  systemctl --user daemon-reload
+  for unit in "${SERVICES[@]}"; do
+    systemctl --user reset-failed "$unit" >/dev/null 2>&1 || true
   done
 else
-  echo "==> Container images kept."
+  echo "==> Quadlet units kept in $QUADLET_DIR."
+  echo "    Pass --remove-quadlets to delete them."
 fi
 
-echo ""
-echo "==> Uninstall complete."
-echo "    Quadlet units removed from $QUADLET_DIR"
-echo "    To reinstall: ./scripts/install.sh"
+# ── Leftover check ────────────────────────────────────────────────────────────
+echo "==> Checking for leftovers..."
+left=0
+report() { echo "    LEFT: $1"; left=$((left + 1)); }
+
+for ctr in "${CONTAINERS[@]}"; do
+  if podman container exists "$ctr"; then report "container $ctr"; fi
+done
+for pod in "${PODS[@]}"; do
+  if podman pod exists "$pod"; then report "pod $pod"; fi
+done
+for img in "${IMAGES[@]}"; do
+  if podman image exists "$img"; then report "image $img"; fi
+done
+while read -r id; do
+  if [[ -n "$id" ]]; then report "image layer $id (label app=beprepared${SUFFIX})"; fi
+done < <(podman images -a -q --filter "label=app=beprepared${SUFFIX}" 2>/dev/null | sort -u)
+for unit in "${SERVICES[@]}"; do
+  if systemctl --user is-active --quiet "$unit" 2>/dev/null; then report "active service $unit"; fi
+  if systemctl --user is-failed --quiet "$unit" 2>/dev/null; then report "failed service $unit"; fi
+done
+for f in "${GENERATED_ENV_FILES[@]}"; do
+  if [[ -f "$PROJECT_ROOT/$f" ]]; then report "file $f"; fi
+done
+if [[ "$PURGE" == "true" ]]; then
+  for vol in "${VOLUMES[@]}"; do
+    if podman volume exists "$vol"; then report "volume $vol"; fi
+  done
+fi
+if [[ "$REMOVE_QUADLETS" == "true" ]]; then
+  for f in "${UNIT_FILES[@]}"; do
+    if [[ -e "$QUADLET_DIR/$f" ]]; then report "unit $QUADLET_DIR/$f"; fi
+  done
+fi
+# The repo creates no networks or secrets; flag any that carry its names.
+while read -r n; do
+  if [[ -n "$n" ]]; then report "network $n"; fi
+done < <(podman network ls --format '{{.Name}}' | grep -xE "(systemd-)?beprepared(-dev)?${SUFFIX}" || true)
+while read -r s; do
+  if [[ -n "$s" ]]; then report "secret $s"; fi
+done < <(podman secret ls --format '{{.Name}}' | grep -xE "beprepared(-[a-z]+)*${SUFFIX}" || true)
+
+if [[ "$left" -gt 0 ]]; then
+  echo "==> Uninstall finished with ${left} leftover(s)."
+  exit 1
+fi
+echo "==> Uninstall complete. Nothing of instance '${JOB:-main}' is left."

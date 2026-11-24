@@ -46,6 +46,8 @@
 # Run from the project root.
 # =============================================================================
 set -euo pipefail
+# shellcheck source=scripts/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 # ── Args ──────────────────────────────────────────────────────────────────────
 # The first recognised service name is captured as SERVICE; everything else
@@ -92,10 +94,10 @@ done
 # no service was specified; an exact name targets only one unit.
 
 if [[ -z "$SERVICE" ]]; then
-  UNIT_PATTERN="beprepared*"
+  UNIT_PATTERN="beprepared*${SUFFIX}*"
   echo "==> Following logs for all bePrepared units (Ctrl+C to exit)..."
 else
-  UNIT_PATTERN="beprepared-${SERVICE}"
+  UNIT_PATTERN="beprepared-${SERVICE}${SUFFIX}"
   echo "==> Following logs for ${UNIT_PATTERN} (Ctrl+C to exit)..."
 fi
 

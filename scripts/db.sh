@@ -79,8 +79,8 @@ if [[ -z "$SUBCOMMAND" ]]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-ENV_FILE="$PROJECT_ROOT/.env"
+# shellcheck source=scripts/common.sh
+source "$SCRIPT_DIR/common.sh"
 
 echo "==> bePrepared db.sh: $SUBCOMMAND"
 
@@ -89,22 +89,22 @@ echo "==> bePrepared db.sh: $SUBCOMMAND"
 # Drizzle has access to the correct DATABASE_URL from the container's env.
 
 run_in_api_container() {
-  podman exec beprepared-api bun run "$1"
+  podman exec "$API_CTR" bun run "$1"
 }
 
 run_migrate() {
   echo "==> Running migrations..."
   # Prefer the running API container. update.sh stops it first so the new
   # image can migrate before either service accepts traffic.
-  if podman inspect -f '{{.State.Running}}' beprepared-api 2>/dev/null | grep -qx true; then
+  if podman inspect -f '{{.State.Running}}' "$API_CTR" 2>/dev/null | grep -qx true; then
     run_in_api_container db:migrate
   else
     if [[ ! -f "$ENV_FILE" ]]; then
       echo "ERROR: API container is stopped and $ENV_FILE is missing."
       exit 1
     fi
-    podman run --rm --pod beprepared --env-file "$ENV_FILE" \
-      localhost/beprepared-api:latest bun run db:migrate
+    podman run --rm --pod "$POD_NAME" --env-file "$ENV_FILE" \
+      "$API_IMAGE" bun run db:migrate
   fi
   echo "==> Migrations complete."
 }

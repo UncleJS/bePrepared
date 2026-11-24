@@ -47,9 +47,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-QUADLET_DIR="$HOME/.config/containers/systemd"
-DEPLOY_DIR="$PROJECT_ROOT/deploy"
+# shellcheck source=scripts/common.sh
+source "$SCRIPT_DIR/common.sh"
 SKIP_PULL=false
 SKIP_MIGRATE=false
 
@@ -104,19 +103,8 @@ fi
 echo "==> Splitting .env into per-service files..."
 "$SCRIPT_DIR/split-env.sh"
 
-WORKER_INTERVAL_MS="$(grep '^WORKER_INTERVAL_MS=' "$PROJECT_ROOT/.env" | cut -d= -f2- || true)"
-WORKER_INTERVAL_MS="${WORKER_INTERVAL_MS:-900000}"
-WORKER_HEALTH_MMIN=$(( (WORKER_INTERVAL_MS * 2 + 59999) / 60000 ))
-if [[ "$WORKER_HEALTH_MMIN" -lt 30 ]]; then WORKER_HEALTH_MMIN=30; fi
-
 echo "==> Syncing Quadlet units..."
-mkdir -p "$QUADLET_DIR"
-for f in "$DEPLOY_DIR/quadlet/"*.container "$DEPLOY_DIR/quadlet/"*.volume "$DEPLOY_DIR/quadlet/"*.pod; do
-  dest="${QUADLET_DIR}/$(basename "${f}")"
-  sed -e "s|%%REPO_DIR%%|${PROJECT_ROOT}|g" \
-      -e "s|%%WORKER_HEALTH_MMIN%%|${WORKER_HEALTH_MMIN}|g" \
-      "${f}" > "${dest}"
-done
+install_prod_units
 systemctl --user daemon-reload
 echo ""
 
@@ -131,7 +119,7 @@ echo ""
 
 if [[ "$SKIP_MIGRATE" == "false" ]]; then
   echo "==> Stopping API and worker before migrations..."
-  systemctl --user stop beprepared-api beprepared-worker
+  systemctl --user stop "$API_CTR" "$WORKER_CTR"
   echo "==> Running DB migrations..."
   "$SCRIPT_DIR/db.sh" migrate
   echo ""

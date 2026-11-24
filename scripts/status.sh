@@ -32,8 +32,8 @@
 # FLAGS / ENV VARS
 #   -h, --help     Print this help and exit
 #
-#   FRONTEND_PORT  Override the frontend port (default: 9999); read from .env
-#   PORT           Override the API port (default: 9995); read from .env
+#   Frontend container port is fixed at 9999 (scripts/common.sh)
+#   PORT           API container port (default: 9995); read from .env
 #
 # USAGE
 #   ./scripts/status.sh
@@ -47,8 +47,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-ENV_FILE="$PROJECT_ROOT/.env"
+# shellcheck source=scripts/common.sh
+source "$SCRIPT_DIR/common.sh"
 LOG_DIR="$PROJECT_ROOT/logs"
 LOG_FILE="$LOG_DIR/healthcheck.log"
 
@@ -78,15 +78,14 @@ done
 # This mirrors the container's runtime environment and prevents false failures
 # when ports are changed from the defaults.
 
-FRONTEND_PORT="9999"
-API_PORT="9995"
+FRONTEND_PORT="$FRONTEND_CTR_PORT"
+API_PORT="$API_CTR_PORT"
 if [[ -f "$ENV_FILE" ]]; then
   set -a
   # shellcheck disable=SC1090
   source "$ENV_FILE"
   set +a
-  FRONTEND_PORT="${FRONTEND_PORT:-9999}"
-  API_PORT="${PORT:-9995}"
+    API_PORT="${PORT:-$API_CTR_PORT}"
 fi
 
 # ── Log setup ─────────────────────────────────────────────────────────────────
@@ -96,7 +95,7 @@ fi
 
 mkdir -p "$LOG_DIR"
 
-UNITS=(beprepared-pod beprepared-db beprepared-api beprepared-worker beprepared-frontend)
+UNITS=("${PROD_SERVICES[@]}")
 failures=0
 RUN_TS="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 declare -a LOG_LINES=()
@@ -132,7 +131,7 @@ check_unit() {
 check_api_health() {
   # /live = liveness (DB ping). /health = readiness (seeded modules).
   local live ready live_code ready_code
-  live="$(podman exec beprepared-api \
+  live="$(podman exec "$API_CTR" \
     wget -qO- "http://127.0.0.1:${API_PORT}/live" 2>/dev/null || true)"
   live_code="$(echo "$live" | grep -oP '"status"\s*:\s*"\K[^"]+' || true)"
   if [[ "$live_code" == "ok" ]]; then
@@ -142,7 +141,7 @@ check_api_health() {
     say "         Hint: run ./scripts/healthcheck.sh for details"
   fi
 
-  ready="$(podman exec beprepared-api \
+  ready="$(podman exec "$API_CTR" \
     wget -qO- "http://127.0.0.1:${API_PORT}/health" 2>/dev/null || true)"
   ready_code="$(echo "$ready" | grep -oP '"status"\s*:\s*"\K[^"]+' || true)"
   if [[ "$ready_code" == "ok" ]]; then
@@ -159,7 +158,7 @@ check_frontend() {
   # GET / from inside the frontend container. Any 2xx/3xx/4xx is considered
   # healthy (5xx or no response indicates the server is down).
   local code
-  code="$(podman exec beprepared-frontend \
+  code="$(podman exec "$FRONTEND_CTR" \
     wget --server-response -q -O /dev/null "http://127.0.0.1:${FRONTEND_PORT}/" 2>&1 \
     | grep -oP 'HTTP/[0-9.]+ \K[0-9]+' | head -1 || true)"
   if [[ "$code" =~ ^[234] ]]; then
@@ -191,8 +190,8 @@ check_frontend
 say ""
 if [[ "$failures" -eq 0 ]]; then
   say "==> All checks passed."
-  say "    Frontend : http://localhost:${FRONTEND_PORT}"
-  say "    API docs : http://localhost:${API_PORT}/docs"
+  say "    Frontend : http://localhost:${FRONTEND_HOST_PORT}"
+  say "    API docs : http://localhost:${API_HOST_PORT}/docs"
 else
   say "==> ${failures} check(s) failed."
   say "    Deep diagnostics : ./scripts/healthcheck.sh"

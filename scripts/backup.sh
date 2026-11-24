@@ -5,8 +5,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-ENV_FILE="$PROJECT_ROOT/.env"
+# shellcheck source=scripts/common.sh
+source "$SCRIPT_DIR/common.sh"
 OUT_DIR="${1:-$PROJECT_ROOT/backups}"
 
 if [[ ! -f "$ENV_FILE" ]]; then
@@ -22,7 +22,7 @@ mkdir -p "$OUT_DIR"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 OUT_FILE="$OUT_DIR/backup-${STAMP}.sql.gz"
 
-podman exec beprepared-db mariadb-dump \
+podman exec "$DB_CTR" mariadb-dump \
   --single-transaction --quick \
   -u "$DB_USER" -p"$DB_PASSWORD" "$DB_NAME" | gzip > "$OUT_FILE"
 

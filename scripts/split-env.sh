@@ -5,8 +5,22 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-SRC="$PROJECT_ROOT/.env"
+# shellcheck source=scripts/common.sh
+source "$SCRIPT_DIR/common.sh"
+SRC="$ENV_FILE"
+
+for arg in "$@"; do
+  case "$arg" in
+    -h|--help)
+      echo "Usage: ./scripts/split-env.sh"
+      echo ""
+      echo "Writes .env.db, .env.api, .env.worker and .env.frontend from .env."
+      echo "An empty CORS_ORIGINS defaults to this instance's frontend URL."
+      exit 0
+      ;;
+    *) echo "Unknown argument: $arg"; exit 1 ;;
+  esac
+done
 
 if [[ ! -f "$SRC" ]]; then
   echo "ERROR: Missing $SRC"
@@ -51,7 +65,12 @@ write_file "$PROJECT_ROOT/.env.worker" \
 write_file "$PROJECT_ROOT/.env.frontend" \
   PORT HOST
 
+# An empty CORS_ORIGINS defaults to this instance's frontend host port.
+if ! grep -q '^CORS_ORIGINS=' "$PROJECT_ROOT/.env.api"; then
+  echo "CORS_ORIGINS=$(default_cors_origins)" >> "$PROJECT_ROOT/.env.api"
+fi
+
 # Frontend serve defaults to 9999; ensure PORT is set for the container.
 if ! grep -q '^PORT=' "$PROJECT_ROOT/.env.frontend"; then
-  echo "PORT=9999" >> "$PROJECT_ROOT/.env.frontend"
+  echo "PORT=${FRONTEND_CTR_PORT}" >> "$PROJECT_ROOT/.env.frontend"
 fi
