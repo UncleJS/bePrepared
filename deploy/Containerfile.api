@@ -16,7 +16,9 @@ COPY shared/src ./shared/src
 COPY shared/tsconfig.json ./shared/
 
 # Install all workspace deps
-RUN bun install --frozen-lockfile
+# Hoisted layout: the runtime stage copies only /app/node_modules, and the
+# migrate/seed scripts run from src/ and need every package resolvable there.
+RUN bun install --frozen-lockfile --linker hoisted
 
 # Build the API bundle
 WORKDIR /app/api
