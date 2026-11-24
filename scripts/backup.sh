@@ -7,6 +7,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/common.sh
 source "$SCRIPT_DIR/common.sh"
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  echo "Usage: ./scripts/backup.sh [output-dir]"
+  echo "Dumps the prod database to <output-dir>/ (default: backups/) as .sql.gz."
+  echo "Env: JOB=<slug> backs up that parallel instance."
+  exit 0
+fi
 OUT_DIR="${1:-$PROJECT_ROOT/backups}"
 
 if [[ ! -f "$ENV_FILE" ]]; then

@@ -1,5 +1,8 @@
 # bePrepared — Deployment Scripts
 
+![License](https://img.shields.io/badge/license-CC_BY--NC--SA_4.0-lightgrey?style=flat-square)
+![Deploy](https://img.shields.io/badge/deploy-podman_quadlet-orange?style=flat-square)
+
 Scripts for installing, managing, and operating the bePrepared Podman pod.
 All scripts must be run from the **project root** (the directory that contains `deploy/`, `api/`, `frontend/`, etc.).
 
@@ -645,3 +648,5 @@ JOB=demo ./scripts/uninstall.sh --purge --remove-quadlets
 With no argument it builds the three prod images (api, worker, frontend). `dev` builds the dev workspace image from `Containerfile.dev`. `JOB` and `PORT_OFFSET` select a parallel instance.
 
 ---
+
+_Content licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) · bePrepared Disaster Preparedness System_

@@ -7,6 +7,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/common.sh
 source "$SCRIPT_DIR/common.sh"
 
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  echo "Usage: ./scripts/restore.sh <backup.sql.gz>"
+  echo "Restores a dump made by scripts/backup.sh into the prod database."
+  echo "Env: JOB=<slug> restores into that parallel instance."
+  exit 0
+fi
+
 if [[ $# -lt 1 ]]; then
   echo "Usage: ./scripts/restore.sh <backup.sql.gz>"
   exit 1
