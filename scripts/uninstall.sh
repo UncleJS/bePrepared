@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: CC-BY-NC-SA-4.0
 # Copyright (C) 2026 UncleJS
 # =============================================================================
 # uninstall.sh — Remove everything bePrepared created to build and run
