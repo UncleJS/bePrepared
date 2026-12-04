@@ -20,6 +20,7 @@ import { eq, isNull, and, lte, isNotNull, inArray } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { assertRunSucceeded, type JobCounters, type RunMetrics } from "./alertJobStatus";
 import { withAlertJobLock } from "./alertJobLock";
+import { addUTCDays } from "../routes/_shared/dates";
 
 export { AlertJobsFailedError, assertRunSucceeded, countJobErrors } from "./alertJobStatus";
 export type { JobCounters, RunMetrics } from "./alertJobStatus";
@@ -201,8 +202,7 @@ async function processInventoryExpiry(metrics: JobCounters) {
 
   for (const hh of allHouseholds) {
     const { upcomingDays, graceDays } = await getAlertPolicyForHousehold(hh.id);
-    const upcoming = new Date(today);
-    upcoming.setDate(upcoming.getDate() + upcomingDays);
+    const upcoming = addUTCDays(today, upcomingDays);
 
     const lots = await db.query.inventoryLots.findMany({
       where: and(
@@ -271,8 +271,7 @@ async function processInventoryReplacement(metrics: JobCounters) {
 
   for (const hh of allHouseholds) {
     const { upcomingDays, graceDays } = await getAlertPolicyForHousehold(hh.id);
-    const upcoming = new Date(today);
-    upcoming.setDate(upcoming.getDate() + upcomingDays);
+    const upcoming = addUTCDays(today, upcomingDays);
 
     const lots = await db.query.inventoryLots.findMany({
       where: and(
@@ -344,8 +343,7 @@ async function processMaintenanceSchedules(metrics: JobCounters) {
 
   for (const hh of allHouseholds) {
     const { upcomingDays } = await getAlertPolicyForHousehold(hh.id);
-    const upcoming = new Date(today);
-    upcoming.setDate(upcoming.getDate() + upcomingDays);
+    const upcoming = addUTCDays(today, upcomingDays);
 
     const scheduleRows = await db
       .select({

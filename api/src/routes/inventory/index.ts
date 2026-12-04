@@ -10,7 +10,7 @@ import {
   requireCustomCategoryForHousehold,
   validateCategoryReplacementInput,
 } from "../_shared/categoryHelpers";
-import { parseISODate } from "../_shared/dates";
+import { addUTCDays, parseISODate } from "../_shared/dates";
 import { DEFAULT_LIST_LIMIT, markTruncated, mysqlAffectedRows } from "../../lib/listLimits";
 
 export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["inventory"] })
@@ -565,9 +565,10 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
       if (!claims) return { error: "Forbidden" };
 
       const days = Number(query.days ?? 30);
-      const cutoff = new Date();
-      cutoff.setDate(cutoff.getDate() + days);
-      const today = new Date();
+      const cutoff = addUTCDays(new Date(), days);
+      // Date only (UTC midnight): with the time of day, a lot expiring today
+      // compared as '2026-12-04' < '2026-12-04 15:00' and was left out.
+      const today = new Date(new Date().toISOString().slice(0, 10));
       const lots = await db.query.inventoryLots.findMany({
         where: and(
           eq(inventoryLots.householdId, params.householdId),

@@ -9,7 +9,7 @@ import {
 import { eq, isNull, and, lte } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { requireAdmin, requireAuth, requireHouseholdScope } from "../../lib/routeAuth";
-import { parseISODate } from "../_shared/dates";
+import { addUTCDays, parseISODate } from "../_shared/dates";
 import { DEFAULT_LIST_LIMIT, markTruncated } from "../../lib/listLimits";
 
 function optionalISODate(value: string | undefined, field: string): Date | undefined {
@@ -286,8 +286,7 @@ export const maintenanceRoute = new Elysia({ prefix: "/maintenance", tags: ["mai
       const id = randomUUID();
       let nextDueDate: Date | undefined;
       if (found.schedule.calDays) {
-        nextDueDate = new Date(performedDate);
-        nextDueDate.setDate(nextDueDate.getDate() + found.schedule.calDays);
+        nextDueDate = addUTCDays(performedDate, found.schedule.calDays);
       }
 
       await db.transaction(async (tx) => {
@@ -361,8 +360,7 @@ export const maintenanceRoute = new Elysia({ prefix: "/maintenance", tags: ["mai
       if (!claims) return { error: "Forbidden" };
 
       const days = Number(query.days ?? 14);
-      const cutoff = new Date();
-      cutoff.setDate(cutoff.getDate() + days);
+      const cutoff = addUTCDays(new Date(), days);
 
       const rows = await db
         .select({ schedule: maintenanceSchedules })
