@@ -5,6 +5,7 @@ import { eq, isNull, and, ne, sql } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { requireAdmin, requireAuth } from "../../lib/routeAuth";
 import { issueApiToken } from "../../lib/authToken";
+import { resolveApiAuthSecret } from "../../lib/authSecret";
 
 /** Strip secrets before returning a user record */
 function safeUser(user: typeof users.$inferSelect) {
@@ -13,7 +14,7 @@ function safeUser(user: typeof users.$inferSelect) {
 }
 
 function signingSecret(): string | null {
-  return process.env.API_AUTH_SECRET ?? process.env.AUTH_SECRET ?? null;
+  return resolveApiAuthSecret() ?? null;
 }
 
 function issueTokenFor(user: typeof users.$inferSelect): string | null {

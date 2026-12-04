@@ -9,6 +9,15 @@ const TEST_ONLY_SECRETS = new Set(["e2e-auth-secret"]);
 
 const MIN_SECRET_LENGTH = 32;
 
+/**
+ * API_AUTH_SECRET, falling back to AUTH_SECRET when it is unset *or empty*.
+ * `.env.example` ships `API_AUTH_SECRET=` (empty), so `??` would pick "" and
+ * the API would refuse to start.
+ */
+export function resolveApiAuthSecret(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env.API_AUTH_SECRET?.trim() || env.AUTH_SECRET?.trim() || undefined;
+}
+
 export function assertAcceptableAuthSecret(secret: string | undefined, nodeEnv: string): void {
   if (!secret || !secret.trim()) {
     throw new Error("API auth is enabled but API_AUTH_SECRET/AUTH_SECRET is not set.");

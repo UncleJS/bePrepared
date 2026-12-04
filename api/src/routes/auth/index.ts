@@ -3,6 +3,7 @@ import { db } from "../../db/client";
 import { users } from "../../db/schema";
 import { eq, isNull, and } from "drizzle-orm";
 import { issueApiToken } from "../../lib/authToken";
+import { resolveApiAuthSecret } from "../../lib/authSecret";
 
 const LOGIN_WINDOW_MS = Number(process.env.AUTH_LOGIN_RATE_LIMIT_WINDOW_MS ?? 60_000);
 const LOGIN_MAX_ATTEMPTS = Number(process.env.AUTH_LOGIN_RATE_LIMIT_MAX ?? 5);
@@ -89,7 +90,7 @@ export const authRoute = new Elysia({ prefix: "/auth", tags: ["auth"] }).post(
       return { error: "Too many login attempts. Try again shortly." };
     }
 
-    const secret = process.env.API_AUTH_SECRET ?? process.env.AUTH_SECRET;
+    const secret = resolveApiAuthSecret();
     if (!secret) {
       set.status = 500;
       return { error: "Server auth secret is not configured" };

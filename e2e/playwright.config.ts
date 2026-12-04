@@ -26,7 +26,7 @@ const sharedEnv = {
   FRONTEND_PORT,
   AUTH_ENABLED: "true",
   AUTH_SECRET: requiredEnv("AUTH_SECRET"),
-  API_AUTH_SECRET: process.env.API_AUTH_SECRET ?? requiredEnv("AUTH_SECRET"),
+  API_AUTH_SECRET: process.env.API_AUTH_SECRET || requiredEnv("AUTH_SECRET"),
   SEED_ADMIN_PASSWORD: requiredEnv("SEED_ADMIN_PASSWORD"),
   VITE_API_URL: process.env.VITE_API_URL ?? API_BASE_URL,
   CORS_ORIGINS: process.env.CORS_ORIGINS ?? E2E_BASE_URL,

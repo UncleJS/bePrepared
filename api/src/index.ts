@@ -3,7 +3,7 @@ import { swagger } from "@elysiajs/swagger";
 import { cors } from "@elysiajs/cors";
 import { logger } from "@beprepared/shared/logger";
 import { bearerFromHeader, verifyApiToken } from "./lib/authToken";
-import { assertAcceptableAuthSecret } from "./lib/authSecret";
+import { assertAcceptableAuthSecret, resolveApiAuthSecret } from "./lib/authSecret";
 import { setRequestClaims } from "./lib/authContext";
 import { db } from "./db/client";
 import { users, modules } from "./db/schema";
@@ -27,7 +27,7 @@ const PORT = Number(process.env.PORT ?? 9995);
 const NODE_ENV = (process.env.NODE_ENV ?? "development").toLowerCase();
 const IS_PRODUCTION = NODE_ENV === "production";
 const AUTH_ENABLED = (process.env.AUTH_ENABLED ?? "true") === "true";
-const API_AUTH_SECRET = process.env.API_AUTH_SECRET ?? process.env.AUTH_SECRET;
+const API_AUTH_SECRET = resolveApiAuthSecret();
 const ALLOW_LOCALHOST_CORS_IN_PRODUCTION =
   (process.env.ALLOW_LOCALHOST_CORS_IN_PRODUCTION ?? "false") === "true";
 const CORS_ORIGINS = (process.env.CORS_ORIGINS ?? "http://localhost:10092")
