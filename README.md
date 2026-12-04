@@ -31,6 +31,8 @@ bePrepared is a household preparedness platform with:
 - `deploy/`: Podman/Quadlet deployment assets
 - `docs/`: operator and architecture documentation set
 
+The web UI starts in a dark theme. The sun/moon button in the top bar switches between dark and light, and the browser remembers the choice (`localStorage`). Date fields take typed `yyyy-MM-dd` values and also offer a keyboard-accessible calendar (arrow keys, PageUp/PageDown, Home/End, Escape).
+
 [↑ Back to TOC](#table-of-contents)
 
 ---

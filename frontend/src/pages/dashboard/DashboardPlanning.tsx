@@ -22,11 +22,11 @@ function PlanningSection({ label, planning }: { label: string; planning: Plannin
           {planning.effectivePeople} people
         </span>
         <span className="flex items-center gap-1.5">
-          <Droplets size={13} className="text-blue-400" />
+          <Droplets size={13} className="text-blue-700 dark:text-blue-400" />
           {planning.effectiveWaterLPPD} L/p/day water
         </span>
         <span className="flex items-center gap-1.5">
-          <Flame size={13} className="text-orange-400" />
+          <Flame size={13} className="text-orange-700 dark:text-orange-400" />
           {planning.effectiveCaloriesKcalPPD} kcal/p/day
         </span>
       </div>
@@ -37,7 +37,7 @@ function PlanningSection({ label, planning }: { label: string; planning: Plannin
               {HORIZON_LABELS[horizonKey] ?? horizonKey.toUpperCase()}
             </p>
             <div className="flex items-center gap-2 text-sm">
-              <Droplets size={14} className="text-blue-400 shrink-0" />
+              <Droplets size={14} className="text-blue-700 dark:text-blue-400 shrink-0" />
               <span>
                 <strong>{h.waterLiters.toLocaleString()}</strong>
                 <span className="text-foreground"> L</span>
@@ -47,7 +47,7 @@ function PlanningSection({ label, planning }: { label: string; planning: Plannin
               </span>
             </div>
             <div className="flex items-center gap-2 text-sm">
-              <Flame size={14} className="text-orange-400 shrink-0" />
+              <Flame size={14} className="text-orange-700 dark:text-orange-400 shrink-0" />
               <span>
                 <strong>{h.caloriesKcal.toLocaleString()}</strong>
                 <span className="text-foreground"> kcal</span>

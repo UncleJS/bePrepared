@@ -4,6 +4,8 @@ import { EMPTY_LOT_FORM } from "./constants";
 import type { InventoryLot, LotForm } from "./types";
 import { asNumberOrUndef, lotToForm } from "./utils";
 
+export const LOT_QTY_INVALID = "Lot quantity must be 0 or greater.";
+
 export function useInventoryLotActions({
   householdId,
   selectedItemId,
@@ -44,7 +46,7 @@ export function useInventoryLotActions({
     try {
       const qty = asNumberOrUndef(lotCreateForm.qty);
       if (qty == null || qty < 0) {
-        setError("Lot quantity must be 0 or greater.");
+        setError(LOT_QTY_INVALID);
         return;
       }
       await apiFetch(`/inventory/${householdId}/items/${selectedItemId}/lots`, {
@@ -77,7 +79,7 @@ export function useInventoryLotActions({
     try {
       const qty = asNumberOrUndef(lotEditForm.qty);
       if (qty == null || qty < 0) {
-        setError("Lot quantity must be 0 or greater.");
+        setError(LOT_QTY_INVALID);
         setSaving(false);
         return;
       }

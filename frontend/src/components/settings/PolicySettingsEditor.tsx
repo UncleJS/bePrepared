@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { StatusMessage } from "@/components/ui/StatusMessage";
 
 type PolicyDefault = {
   key: string;
@@ -41,6 +42,8 @@ export function PolicySettingsEditor({ householdId, defaults, overrides }: Props
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [invalidKey, setInvalidKey] = useState<string | null>(null);
+  const baseId = useId();
 
   const sortedDefaults = useMemo(() => [...defaults], [defaults]);
 
@@ -50,6 +53,7 @@ export function PolicySettingsEditor({ householdId, defaults, overrides }: Props
 
     setMessage(null);
     setError(null);
+    setInvalidKey(null);
 
     // Empty input → treat as reset to default
     if (!raw) {
@@ -59,6 +63,8 @@ export function PolicySettingsEditor({ householdId, defaults, overrides }: Props
 
     if (Number.isNaN(parsed)) {
       setError(`Invalid value for ${d.key}. Enter a numeric value.`);
+      setInvalidKey(d.key);
+      requestAnimationFrame(() => document.getElementById(`${baseId}-policy-${d.key}`)?.focus());
       return;
     }
 
@@ -134,8 +140,16 @@ export function PolicySettingsEditor({ householdId, defaults, overrides }: Props
 
   return (
     <div className="space-y-3">
-      {message && <p className="text-sm text-emerald-400">{message}</p>}
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      <StatusMessage
+        message={message}
+        visible
+        className="text-sm text-emerald-700 dark:text-emerald-400"
+      />
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
 
       <div className="rounded-lg border border-border overflow-hidden">
         <table className="w-full text-sm">
@@ -154,6 +168,10 @@ export function PolicySettingsEditor({ householdId, defaults, overrides }: Props
               const override = overrideMap[d.key];
               const defaultVal = d.valueDecimal ?? String(d.valueInt ?? "—");
               const busy = savingKey === d.key;
+              const formId = `${baseId}-form-${d.key}`;
+              const inputId = `${baseId}-policy-${d.key}`;
+              const errorId = `${inputId}-error`;
+              const invalid = invalidKey === d.key;
 
               return (
                 <tr key={d.key} className="hover:bg-accent/30 transition-colors">
@@ -163,31 +181,50 @@ export function PolicySettingsEditor({ householdId, defaults, overrides }: Props
                     <label className="space-y-1">
                       <span className="block text-xs font-bold uppercase tracking-wide text-primary">
                         Override Value
+                        <span className="sr-only"> for {d.key}</span>
                       </span>
                       <input
-                        id={`policy-${d.key}`}
-                        aria-label={`Override value for ${d.key}`}
+                        id={inputId}
+                        form={formId}
+                        name={d.key}
                         type="number"
+                        inputMode={d.valueDecimal !== undefined ? "decimal" : "numeric"}
+                        pattern={d.valueDecimal !== undefined ? "-?[0-9]*\\.?[0-9]*" : "-?[0-9]*"}
+                        aria-invalid={invalid ? true : undefined}
+                        aria-describedby={invalid ? errorId : undefined}
                         step={d.valueDecimal !== undefined ? "0.0001" : "1"}
                         value={values[d.key] ?? ""}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          setInvalidKey(null);
                           setValues((prev) => ({
                             ...prev,
                             [d.key]: e.target.value,
-                          }))
-                        }
+                          }));
+                        }}
                         className="w-36 rounded-md border border-border bg-muted px-2 py-1 text-sm"
                       />
                     </label>
+                    {invalid && (
+                      <p id={errorId} className="mt-1 text-xs text-destructive">
+                        Enter a numeric value.
+                      </p>
+                    )}
                   </td>
                   <td className="px-4 py-2.5 text-foreground text-xs">{d.unit}</td>
                   <td className="px-4 py-2.5 text-foreground text-xs">{d.description ?? "—"}</td>
                   <td className="px-4 py-2.5">
-                    <div className="flex items-center gap-2">
+                    <form
+                      id={formId}
+                      noValidate
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void saveOverride(d);
+                      }}
+                      className="flex items-center gap-2"
+                    >
                       <button
-                        type="button"
+                        type="submit"
                         disabled={busy}
-                        onClick={() => saveOverride(d)}
                         className="rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                       >
                         Save
@@ -200,7 +237,7 @@ export function PolicySettingsEditor({ householdId, defaults, overrides }: Props
                       >
                         Reset
                       </button>
-                    </div>
+                    </form>
                   </td>
                 </tr>
               );

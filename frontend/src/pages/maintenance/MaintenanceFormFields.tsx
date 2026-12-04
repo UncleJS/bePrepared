@@ -112,6 +112,8 @@ export function MaintenanceFormFields<T extends MaintenanceFormValue>({
         </label>
         <input
           id={`${fieldId}-interval`}
+          inputMode="numeric"
+          pattern="[0-9]*"
           value={form.calDays}
           onChange={(e) => setForm((current) => ({ ...current, calDays: e.target.value }))}
           className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
@@ -128,6 +130,8 @@ export function MaintenanceFormFields<T extends MaintenanceFormValue>({
         </label>
         <input
           id={`${fieldId}-grace`}
+          inputMode="numeric"
+          pattern="[0-9]*"
           value={form.graceDays}
           onChange={(e) => setForm((current) => ({ ...current, graceDays: e.target.value }))}
           className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
@@ -167,13 +171,17 @@ export function MaintenanceFormFields<T extends MaintenanceFormValue>({
 
       {showActive ? (
         <div className="space-y-1">
-          <label className="block text-xs font-bold uppercase tracking-wide text-primary">
+          <span
+            id={`${fieldId}-active-label`}
+            className="block text-xs font-bold uppercase tracking-wide text-primary"
+          >
             Active
-          </label>
+          </span>
           <div className="flex h-[38px] items-center">
             <button
               type="button"
               role="switch"
+              aria-labelledby={`${fieldId}-active-label`}
               aria-checked={Boolean(form.isActive)}
               onClick={() => setForm((current) => ({ ...current, isActive: !current.isActive }))}
               className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${

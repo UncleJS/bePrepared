@@ -24,7 +24,7 @@ export function MaintenanceRow({
       statusClass = "font-semibold text-destructive";
     } else if (days <= schedule.graceDays) {
       statusLabel = `Due in ${days}d`;
-      statusClass = "font-medium text-yellow-400";
+      statusClass = "font-medium text-yellow-800 dark:text-yellow-400";
     } else {
       statusLabel = `${days}d`;
       statusClass = "text-foreground";
@@ -35,7 +35,9 @@ export function MaintenanceRow({
     <tr
       className={`transition-colors hover:bg-accent/30 ${!schedule.isActive ? "opacity-60" : ""}`}
     >
-      <td className="px-4 py-2.5 text-foreground">{equipmentName}</td>
+      <th scope="row" className="px-4 py-2.5 text-left font-normal text-foreground">
+        {equipmentName}
+      </th>
       <td className="px-4 py-2.5 font-medium">{schedule.name}</td>
       <td className="px-4 py-2.5 text-foreground">
         {schedule.calDays ? `${schedule.calDays}d` : "—"}

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { apiFetch } from "@/lib/api";
+import { StatusMessage } from "@/components/ui/StatusMessage";
 import {
   ChevronDown,
   ChevronRight,
@@ -84,14 +85,25 @@ function InlineInput({
   onChange,
   placeholder,
   className,
+  label,
+  identifier = false,
 }: {
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
   className?: string;
+  /** Accessible name; falls back to the placeholder text (these fields have no visible label). */
+  label?: string;
+  /** Slug-like value: turn off autocorrect, auto-capitalisation and spellcheck. */
+  identifier?: boolean;
 }) {
+  const accessibleName = label ?? placeholder;
   return (
     <input
+      aria-label={accessibleName}
+      {...(identifier
+        ? { autoCapitalize: "none", autoCorrect: "off", spellCheck: false, autoComplete: "off" }
+        : {})}
       className={`rounded border border-border bg-muted px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-primary ${className ?? ""}`}
       value={value}
       onChange={(e) => onChange(e.target.value)}
@@ -120,8 +132,9 @@ function ArchiveButton({
           setConfirming(false);
           onConfirm();
         }}
+        aria-label={`Confirm: ${label}`}
       >
-        <Trash2 size={11} /> Confirm
+        <Trash2 size={11} aria-hidden="true" /> Confirm
       </button>
     );
   }
@@ -130,9 +143,10 @@ function ArchiveButton({
       type="button"
       className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs text-foreground hover:border-destructive hover:text-destructive"
       onClick={() => setConfirming(true)}
+      aria-label={label}
       title={label}
     >
-      <Trash2 size={11} />
+      <Trash2 size={11} aria-hidden="true" />
     </button>
   );
 }
@@ -229,7 +243,11 @@ function DocList({
 
   return (
     <div className="ml-6 mt-2 space-y-2">
-      {err && <p className="text-xs text-destructive">{err}</p>}
+      {err && (
+        <p role="alert" className="text-xs text-destructive">
+          {err}
+        </p>
+      )}
 
       {localDocs.map((doc) => (
         <div
@@ -241,7 +259,14 @@ function DocList({
           className="rounded border border-border bg-card/50"
         >
           {editId === doc.id ? (
-            <div className="space-y-2 p-3">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void saveEdit(doc);
+              }}
+              noValidate
+              className="space-y-2 p-3"
+            >
               <InlineInput
                 value={editTitle}
                 onChange={setEditTitle}
@@ -253,19 +278,20 @@ function DocList({
                 rows={6}
                 value={editBody}
                 onChange={(e) => setEditBody(e.target.value)}
+                aria-label="Markdown body"
                 placeholder="Markdown body..."
               />
               <InlineInput
                 value={editBadge}
                 onChange={setEditBadge}
+                label="Badge JSON (optional)"
                 placeholder='Badge JSON (optional, e.g. [{"label":"..."}])'
                 className="w-full"
               />
               <div className="flex gap-2">
                 <button
-                  type="button"
+                  type="submit"
                   className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground"
-                  onClick={() => saveEdit(doc)}
                 >
                   <Check size={11} /> Save
                 </button>
@@ -277,7 +303,7 @@ function DocList({
                   <X size={11} /> Cancel
                 </button>
               </div>
-            </div>
+            </form>
           ) : (
             <div className="flex items-start gap-2 p-2">
               <GripVertical size={14} className="mt-0.5 shrink-0 cursor-grab text-foreground" />
@@ -288,6 +314,7 @@ function DocList({
               <div className="flex shrink-0 gap-1">
                 <button
                   type="button"
+                  aria-label={`Edit guidance doc ${doc.title}`}
                   className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs"
                   onClick={() => {
                     setEditId(doc.id);
@@ -296,9 +323,12 @@ function DocList({
                     setEditBadge(doc.badgeJson ?? "");
                   }}
                 >
-                  <Pencil size={11} />
+                  <Pencil size={11} aria-hidden="true" />
                 </button>
-                <ArchiveButton onConfirm={() => archiveDoc(doc.id)} />
+                <ArchiveButton
+                  label={`Archive guidance doc ${doc.title}`}
+                  onConfirm={() => archiveDoc(doc.id)}
+                />
               </div>
             </div>
           )}
@@ -306,7 +336,14 @@ function DocList({
       ))}
 
       {addOpen ? (
-        <div className="space-y-2 rounded border border-border bg-card p-3">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void addDoc();
+          }}
+          noValidate
+          className="space-y-2 rounded border border-border bg-card p-3"
+        >
           <p className="text-xs font-semibold uppercase tracking-wide text-primary">
             New Guidance Doc
           </p>
@@ -321,14 +358,14 @@ function DocList({
             rows={5}
             value={newBody}
             onChange={(e) => setNewBody(e.target.value)}
+            aria-label="Markdown body"
             placeholder="Markdown body..."
           />
           <div className="flex gap-2">
             <button
-              type="button"
+              type="submit"
               disabled={!newTitle.trim() || !newBody.trim()}
               className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground disabled:opacity-50"
-              onClick={addDoc}
             >
               <Check size={11} /> Add
             </button>
@@ -340,7 +377,7 @@ function DocList({
               <X size={11} /> Cancel
             </button>
           </div>
-        </div>
+        </form>
       ) : (
         <button
           type="button"
@@ -452,12 +489,23 @@ function SectionList({
 
   return (
     <div className="ml-6 mt-2 space-y-1">
-      {err && <p className="text-xs text-destructive">{err}</p>}
+      {err && (
+        <p role="alert" className="text-xs text-destructive">
+          {err}
+        </p>
+      )}
 
       {localSecs.map((sec) => (
         <div key={sec.id} className="rounded border border-border bg-background">
           {editId === sec.id ? (
-            <div className="flex flex-wrap items-center gap-2 p-2">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void saveEdit(sec);
+              }}
+              noValidate
+              className="flex flex-wrap items-center gap-2 p-2"
+            >
               <InlineInput
                 value={editTitle}
                 onChange={setEditTitle}
@@ -467,13 +515,13 @@ function SectionList({
               <InlineInput
                 value={editSlug}
                 onChange={setEditSlug}
+                identifier
                 placeholder="slug"
                 className="w-32"
               />
               <button
-                type="button"
+                type="submit"
                 className="inline-flex items-center gap-1 rounded bg-primary px-2 py-1 text-xs font-semibold text-primary-foreground"
-                onClick={() => saveEdit(sec)}
               >
                 <Check size={11} /> Save
               </button>
@@ -484,7 +532,7 @@ function SectionList({
               >
                 <X size={11} /> Cancel
               </button>
-            </div>
+            </form>
           ) : (
             <div
               draggable
@@ -496,7 +544,7 @@ function SectionList({
               <GripVertical size={14} className="shrink-0 cursor-grab text-foreground" />
               <button
                 type="button"
-                className="flex flex-1 items-center gap-1 text-left"
+                className="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-left [overflow-wrap:anywhere]"
                 onClick={() => toggleSection(sec)}
               >
                 {expanded.has(sec.id) ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -506,6 +554,7 @@ function SectionList({
               <div className="flex shrink-0 gap-1">
                 <button
                   type="button"
+                  aria-label={`Edit section ${sec.title}`}
                   className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs"
                   onClick={() => {
                     setEditId(sec.id);
@@ -513,9 +562,12 @@ function SectionList({
                     setEditSlug(sec.slug);
                   }}
                 >
-                  <Pencil size={11} />
+                  <Pencil size={11} aria-hidden="true" />
                 </button>
-                <ArchiveButton onConfirm={() => archiveSection(sec.id)} />
+                <ArchiveButton
+                  label={`Archive section ${sec.title}`}
+                  onConfirm={() => archiveSection(sec.id)}
+                />
               </div>
             </div>
           )}
@@ -527,19 +579,31 @@ function SectionList({
       ))}
 
       {addOpen ? (
-        <div className="flex flex-wrap items-center gap-2 rounded border border-border bg-card p-2">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void addSection();
+          }}
+          noValidate
+          className="flex flex-wrap items-center gap-2 rounded border border-border bg-card p-2"
+        >
           <InlineInput
             value={newTitle}
             onChange={setNewTitle}
             placeholder="Section title"
             className="flex-1"
           />
-          <InlineInput value={newSlug} onChange={setNewSlug} placeholder="slug" className="w-32" />
+          <InlineInput
+            value={newSlug}
+            onChange={setNewSlug}
+            identifier
+            placeholder="slug"
+            className="w-32"
+          />
           <button
-            type="button"
+            type="submit"
             disabled={!newTitle.trim() || !newSlug.trim()}
             className="inline-flex items-center gap-1 rounded bg-primary px-2 py-1 text-xs font-semibold text-primary-foreground disabled:opacity-50"
-            onClick={addSection}
           >
             <Check size={11} /> Add
           </button>
@@ -550,7 +614,7 @@ function SectionList({
           >
             <X size={11} /> Cancel
           </button>
-        </div>
+        </form>
       ) : (
         <button
           type="button"
@@ -721,12 +785,23 @@ function ModuleList({
 
   return (
     <div className="ml-6 mt-2 space-y-1">
-      {err && <p className="text-xs text-destructive">{err}</p>}
+      {err && (
+        <p role="alert" className="text-xs text-destructive">
+          {err}
+        </p>
+      )}
 
       {localMods.map((mod) => (
         <div key={mod.id} className="rounded border border-border bg-card/30">
           {editId === mod.id ? (
-            <div className="space-y-2 p-2">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void saveEdit(mod);
+              }}
+              noValidate
+              className="space-y-2 p-2"
+            >
               <InlineInput
                 value={editTitle}
                 onChange={setEditTitle}
@@ -741,9 +816,8 @@ function ModuleList({
               />
               <div className="flex gap-2">
                 <button
-                  type="button"
+                  type="submit"
                   className="inline-flex items-center gap-1 rounded bg-primary px-2 py-1 text-xs font-semibold text-primary-foreground"
-                  onClick={() => saveEdit(mod)}
                 >
                   <Check size={11} /> Save
                 </button>
@@ -755,7 +829,7 @@ function ModuleList({
                   <X size={11} /> Cancel
                 </button>
               </div>
-            </div>
+            </form>
           ) : (
             <div
               draggable
@@ -767,7 +841,7 @@ function ModuleList({
               <GripVertical size={14} className="shrink-0 cursor-grab text-foreground" />
               <button
                 type="button"
-                className="flex flex-1 items-center gap-1 text-left"
+                className="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-left [overflow-wrap:anywhere]"
                 onClick={() => {
                   const next = new Set(expanded);
                   next.has(mod.id) ? next.delete(mod.id) : next.add(mod.id);
@@ -785,6 +859,7 @@ function ModuleList({
               <div className="flex shrink-0 gap-1">
                 <button
                   type="button"
+                  aria-label={`Edit module ${mod.title}`}
                   className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs"
                   onClick={() => {
                     setEditId(mod.id);
@@ -792,9 +867,12 @@ function ModuleList({
                     setEditDesc(mod.description ?? "");
                   }}
                 >
-                  <Pencil size={11} />
+                  <Pencil size={11} aria-hidden="true" />
                 </button>
-                <ArchiveButton onConfirm={() => archiveModule(mod.id)} />
+                <ArchiveButton
+                  label={`Archive module ${mod.title}`}
+                  onConfirm={() => archiveModule(mod.id)}
+                />
               </div>
             </div>
           )}
@@ -810,7 +888,14 @@ function ModuleList({
       ))}
 
       {addOpen ? (
-        <div className="space-y-2 rounded border border-border bg-card p-2">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void addModule();
+          }}
+          noValidate
+          className="space-y-2 rounded border border-border bg-card p-2"
+        >
           <p className="text-xs font-semibold uppercase tracking-wide text-primary">New Module</p>
           <div className="flex flex-wrap gap-2">
             <InlineInput
@@ -822,6 +907,7 @@ function ModuleList({
             <InlineInput
               value={newSlug}
               onChange={setNewSlug}
+              identifier
               placeholder="slug"
               className="w-36"
             />
@@ -834,10 +920,9 @@ function ModuleList({
           />
           <div className="flex gap-2">
             <button
-              type="button"
+              type="submit"
               disabled={!newTitle.trim() || !newSlug.trim()}
               className="inline-flex items-center gap-1 rounded bg-primary px-2 py-1 text-xs font-semibold text-primary-foreground disabled:opacity-50"
-              onClick={addModule}
             >
               <Check size={11} /> Add
             </button>
@@ -849,7 +934,7 @@ function ModuleList({
               <X size={11} /> Cancel
             </button>
           </div>
-        </div>
+        </form>
       ) : (
         <button
           type="button"
@@ -1012,18 +1097,22 @@ export default function ModulesAdminPage() {
         </p>
       </div>
 
-      {msg && (
-        <p className="text-sm text-emerald-400">
-          {msg}{" "}
-          <button className="underline text-xs" onClick={() => setMsg(null)}>
+      <div className="flex items-center gap-2">
+        <StatusMessage
+          message={msg}
+          visible
+          className="text-sm text-emerald-700 dark:text-emerald-400"
+        />
+        {msg && (
+          <button type="button" className="underline text-xs" onClick={() => setMsg(null)}>
             dismiss
           </button>
-        </p>
-      )}
+        )}
+      </div>
       {err && (
-        <p className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-destructive">
           {err}{" "}
-          <button className="underline text-xs" onClick={() => setErr(null)}>
+          <button type="button" className="underline text-xs" onClick={() => setErr(null)}>
             dismiss
           </button>
         </p>
@@ -1037,7 +1126,14 @@ export default function ModulesAdminPage() {
           <div key={cat.id} className="rounded-lg border border-border bg-card">
             {/* Category header row */}
             {editCatId === cat.id ? (
-              <div className="flex flex-wrap items-center gap-2 p-3">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void saveCatEdit(cat);
+                }}
+                noValidate
+                className="flex flex-wrap items-center gap-2 p-3"
+              >
                 <InlineInput
                   value={editCatTitle}
                   onChange={setEditCatTitle}
@@ -1047,13 +1143,13 @@ export default function ModulesAdminPage() {
                 <InlineInput
                   value={editCatSlug}
                   onChange={setEditCatSlug}
+                  identifier
                   placeholder="slug"
                   className="w-36"
                 />
                 <button
-                  type="button"
+                  type="submit"
                   className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground"
-                  onClick={() => saveCatEdit(cat)}
                 >
                   <Check size={11} /> Save
                 </button>
@@ -1064,7 +1160,7 @@ export default function ModulesAdminPage() {
                 >
                   <X size={11} /> Cancel
                 </button>
-              </div>
+              </form>
             ) : (
               <div
                 draggable
@@ -1076,7 +1172,7 @@ export default function ModulesAdminPage() {
                 <GripVertical size={15} className="shrink-0 cursor-grab text-foreground" />
                 <button
                   type="button"
-                  className="flex flex-1 items-center gap-2 text-left"
+                  className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left [overflow-wrap:anywhere]"
                   onClick={() => {
                     const next = new Set(expanded);
                     next.has(cat.id) ? next.delete(cat.id) : next.add(cat.id);
@@ -1094,6 +1190,7 @@ export default function ModulesAdminPage() {
                 <div className="flex shrink-0 gap-1">
                   <button
                     type="button"
+                    aria-label={`Edit category ${cat.title}`}
                     className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs"
                     onClick={() => {
                       setEditCatId(cat.id);
@@ -1101,9 +1198,12 @@ export default function ModulesAdminPage() {
                       setEditCatSlug(cat.slug);
                     }}
                   >
-                    <Pencil size={11} />
+                    <Pencil size={11} aria-hidden="true" />
                   </button>
-                  <ArchiveButton onConfirm={() => archiveCategory(cat.id)} />
+                  <ArchiveButton
+                    label={`Archive category ${cat.title}`}
+                    onConfirm={() => archiveCategory(cat.id)}
+                  />
                 </div>
               </div>
             )}
@@ -1126,7 +1226,14 @@ export default function ModulesAdminPage() {
 
         {/* Add category form */}
         {addCatOpen ? (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void addCategory();
+            }}
+            noValidate
+            className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3"
+          >
             <InlineInput
               value={newCatTitle}
               onChange={setNewCatTitle}
@@ -1136,14 +1243,14 @@ export default function ModulesAdminPage() {
             <InlineInput
               value={newCatSlug}
               onChange={setNewCatSlug}
+              identifier
               placeholder="slug"
               className="w-36"
             />
             <button
-              type="button"
+              type="submit"
               disabled={!newCatTitle.trim() || !newCatSlug.trim()}
               className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground disabled:opacity-50"
-              onClick={addCategory}
             >
               <Check size={11} /> Add Category
             </button>
@@ -1154,7 +1261,7 @@ export default function ModulesAdminPage() {
             >
               <X size={11} /> Cancel
             </button>
-          </div>
+          </form>
         ) : (
           <button
             type="button"

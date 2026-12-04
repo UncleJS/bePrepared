@@ -32,6 +32,10 @@ export function SheetContent({
     <SheetPortal>
       <SheetOverlay />
       <Dialog.Content
+        onEscapeKeyDown={(e) => {
+          // The calendar popup handles its own Escape; keep the sheet (and unsaved edits) open.
+          if ((e.target as Element | null)?.closest?.("[data-calendar-popup]")) e.preventDefault();
+        }}
         className={clsx(
           "fixed top-0 z-50 flex h-full w-full max-w-xl flex-col border-border bg-card text-card-foreground shadow-2xl outline-none",
           side === "left" ? "left-0 border-r" : "right-0 border-l",

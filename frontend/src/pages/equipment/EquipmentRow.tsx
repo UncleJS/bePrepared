@@ -20,7 +20,9 @@ export function EquipmentRow({
 }) {
   return (
     <tr className={`transition-colors hover:bg-accent/30 ${isArchived ? "opacity-50" : ""}`}>
-      <td className="px-4 py-2.5 font-medium">{item.name}</td>
+      <th scope="row" className="px-4 py-2.5 text-left font-medium">
+        {item.name}
+      </th>
       <td className="px-4 py-2.5 text-foreground">
         {(item.categoryId && categoryMap[item.categoryId]) || item.categorySlug || "-"}
       </td>
@@ -40,7 +42,7 @@ export function EquipmentRow({
             <button
               type="button"
               onClick={() => onRestore?.(item.id)}
-              className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-emerald-400 hover:bg-emerald-400/10"
+              className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-emerald-700 hover:bg-emerald-700/10 dark:text-emerald-400 dark:hover:bg-emerald-400/10"
             >
               <RotateCcw size={12} /> Restore
             </button>

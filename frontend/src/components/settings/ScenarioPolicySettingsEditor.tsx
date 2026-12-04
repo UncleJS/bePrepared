@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { StatusMessage } from "@/components/ui/StatusMessage";
 
 type PolicyDefault = {
   key: string;
@@ -57,6 +58,8 @@ export function ScenarioPolicySettingsEditor({
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [invalidKey, setInvalidKey] = useState<string | null>(null);
+  const baseId = useId();
 
   async function resetScenarioValue(scenario: Scenario, d: PolicyDefault) {
     const valueKey = `${scenario}:${d.key}`;
@@ -92,6 +95,7 @@ export function ScenarioPolicySettingsEditor({
     const raw = values[valueKey]?.trim() ?? "";
     setError(null);
     setMessage(null);
+    setInvalidKey(null);
 
     // Empty input → reset the override
     if (!raw) {
@@ -102,6 +106,8 @@ export function ScenarioPolicySettingsEditor({
     const parsed = Number(raw);
     if (Number.isNaN(parsed)) {
       setError(`Invalid number for ${d.key} (${scenario}).`);
+      setInvalidKey(valueKey);
+      requestAnimationFrame(() => document.getElementById(`${baseId}-${valueKey}`)?.focus());
       return;
     }
 
@@ -139,8 +145,16 @@ export function ScenarioPolicySettingsEditor({
 
   return (
     <div className="space-y-3">
-      {message && <p className="text-sm text-emerald-400">{message}</p>}
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      <StatusMessage
+        message={message}
+        visible
+        className="text-sm text-emerald-700 dark:text-emerald-400"
+      />
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
 
       {SCENARIOS.map((scenario) => (
         <section
@@ -154,37 +168,55 @@ export function ScenarioPolicySettingsEditor({
             {focusKeys.map((d) => {
               const valueKey = `${scenario.key}:${d.key}`;
               const busy = savingKey === valueKey;
+              const inputId = `${baseId}-${valueKey}`;
+              const errorId = `${inputId}-error`;
+              const invalid = invalidKey === valueKey;
               return (
                 <div
                   key={valueKey}
                   className="rounded-md border border-border bg-muted/40 p-3 space-y-2"
                 >
                   <p className="text-xs font-mono text-primary">{d.key}</p>
-                  <div className="flex items-center gap-2">
+                  <form
+                    noValidate
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void saveScenarioValue(scenario.key, d);
+                    }}
+                    className="flex items-center gap-2"
+                  >
                     <label className="space-y-1 w-full">
                       <span className="block text-xs font-bold uppercase tracking-wide text-primary">
                         Override Value
+                        <span className="sr-only">
+                          {" "}
+                          for {d.key} in {scenario.label}
+                        </span>
                       </span>
                       <input
-                        id={`scenario-${valueKey}`}
-                        aria-label={`Override value for ${d.key} in ${scenario.label}`}
+                        id={inputId}
+                        name={d.key}
                         type="number"
+                        inputMode={d.valueDecimal !== undefined ? "decimal" : "numeric"}
+                        pattern={d.valueDecimal !== undefined ? "-?[0-9]*\\.?[0-9]*" : "-?[0-9]*"}
+                        aria-invalid={invalid ? true : undefined}
+                        aria-describedby={invalid ? errorId : undefined}
                         step={d.valueDecimal !== undefined ? "0.0001" : "1"}
                         value={values[valueKey] ?? ""}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          setInvalidKey(null);
                           setValues((prev) => ({
                             ...prev,
                             [valueKey]: e.target.value,
-                          }))
-                        }
+                          }));
+                        }}
                         className="w-full rounded-md border border-border bg-card px-2 py-1 text-sm"
                       />
                     </label>
                     <span className="text-xs text-foreground whitespace-nowrap">{d.unit}</span>
                     <button
-                      type="button"
+                      type="submit"
                       disabled={busy}
-                      onClick={() => saveScenarioValue(scenario.key, d)}
                       className="rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground disabled:opacity-50"
                     >
                       Save
@@ -197,7 +229,12 @@ export function ScenarioPolicySettingsEditor({
                     >
                       Reset
                     </button>
-                  </div>
+                  </form>
+                  {invalid && (
+                    <p id={errorId} className="text-xs text-destructive">
+                      Enter a numeric value.
+                    </p>
+                  )}
                   <p className="text-xs text-foreground">{d.description ?? "Scenario override"}</p>
                 </div>
               );

@@ -30,16 +30,18 @@ export function InventoryItemRow({
   return (
     <tr
       className={`transition-colors hover:bg-accent/30 ${
-        hasAlert ? "border-l-2 border-yellow-500 bg-yellow-900/20" : ""
+        hasAlert ? "border-l-2 border-yellow-500 bg-yellow-100 dark:bg-yellow-900/20" : ""
       }`}
     >
-      <td className="px-4 py-2.5">
+      <th scope="row" className="px-4 py-2.5 text-left font-normal">
         <div className="flex items-center gap-2">
-          {hasAlert && <AlertTriangle size={13} className="shrink-0 text-yellow-400" />}
+          {hasAlert && (
+            <AlertTriangle size={13} className="shrink-0 text-yellow-800 dark:text-yellow-400" />
+          )}
           <span className="font-medium">{item.name}</span>
           <span className="text-xs text-foreground">({item.unit || "each"})</span>
         </div>
-      </td>
+      </th>
       <td className="px-4 py-2.5 text-foreground">{item.location ?? "-"}</td>
       <td className="px-4 py-2.5 text-right font-mono">{totalQty}</td>
       <td className="px-4 py-2.5 text-right font-mono text-foreground">{item.targetQty ?? "-"}</td>
@@ -49,7 +51,9 @@ export function InventoryItemRow({
         ) : dueDays < 0 ? (
           <span className="font-medium text-destructive">Overdue</span>
         ) : (
-          <span className={dueDays <= 30 ? "text-yellow-400" : "text-foreground"}>
+          <span
+            className={dueDays <= 30 ? "text-yellow-800 dark:text-yellow-400" : "text-foreground"}
+          >
             {earliestExpiry ? fmtDate(earliestExpiry) : fmtDate(earliestReplace)}
             {dueDays <= 30 ? ` (${dueDays}d)` : ""}
           </span>

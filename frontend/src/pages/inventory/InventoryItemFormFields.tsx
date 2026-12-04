@@ -1,4 +1,5 @@
 import { useId, type Dispatch, type SetStateAction } from "react";
+import { errorProps } from "@/lib/formErrors";
 import type { InventoryCategory, ItemForm } from "./types";
 import { DateOnlyInput } from "@/components/ui/date-only-input";
 
@@ -7,11 +8,14 @@ export function InventoryItemFormFields({
   setForm,
   categories,
   includeInitialLot = true,
+  nameError,
 }: {
   form: ItemForm;
   setForm: Dispatch<SetStateAction<ItemForm>>;
   categories: InventoryCategory[];
   includeInitialLot?: boolean;
+  /** Validation message for the name field; shown only after a submit attempt. */
+  nameError?: string | null;
 }) {
   const fieldId = useId();
   return (
@@ -21,14 +25,22 @@ export function InventoryItemFormFields({
           htmlFor={`${fieldId}-name`}
           className="block text-xs font-bold uppercase tracking-wide text-primary"
         >
-          Item Name *
+          Item Name <span aria-hidden="true">*</span>
         </label>
         <input
           id={`${fieldId}-name`}
+          name="name"
+          required
+          {...errorProps(`${fieldId}-name-error`, nameError)}
           className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
           value={form.name}
           onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
         />
+        {nameError && (
+          <p id={`${fieldId}-name-error`} className="text-xs text-destructive">
+            {nameError}
+          </p>
+        )}
       </div>
 
       <div className="space-y-1">
@@ -92,6 +104,8 @@ export function InventoryItemFormFields({
         </label>
         <input
           id={`${fieldId}-target`}
+          inputMode="decimal"
+          pattern="[0-9]*\.?[0-9]*"
           className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
           value={form.targetQty}
           onChange={(e) => setForm((prev) => ({ ...prev, targetQty: e.target.value }))}
@@ -107,6 +121,8 @@ export function InventoryItemFormFields({
         </label>
         <input
           id={`${fieldId}-low`}
+          inputMode="decimal"
+          pattern="[0-9]*\.?[0-9]*"
           className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
           value={form.lowStockThreshold}
           onChange={(e) => setForm((prev) => ({ ...prev, lowStockThreshold: e.target.value }))}
@@ -114,9 +130,9 @@ export function InventoryItemFormFields({
       </div>
 
       <div className="space-y-1">
-        <label className="block text-xs font-bold uppercase tracking-wide text-primary">
+        <span className="block text-xs font-bold uppercase tracking-wide text-primary">
           Expiry Tracking
-        </label>
+        </span>
         <label
           htmlFor={`${fieldId}-expiry`}
           className="flex items-center gap-2 rounded-md border border-border bg-muted px-3 py-2 text-sm"
@@ -142,6 +158,8 @@ export function InventoryItemFormFields({
             </label>
             <input
               id={`${fieldId}-lot-qty`}
+              inputMode="decimal"
+              pattern="[0-9]*\.?[0-9]*"
               className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
               value={form.initialLotQty}
               onChange={(e) => setForm((prev) => ({ ...prev, initialLotQty: e.target.value }))}

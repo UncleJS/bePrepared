@@ -1,4 +1,5 @@
 import { useId, useMemo, type Dispatch, type SetStateAction } from "react";
+import { errorProps } from "@/lib/formErrors";
 import { LEVEL_LABELS, LEVEL_ORDER, SCENARIOS, TASK_CLASSES } from "./constants";
 import type { Module, TaskForm } from "./types";
 
@@ -6,10 +7,12 @@ export function TaskFormFields({
   form,
   setForm,
   modules,
+  errors,
 }: {
   form: TaskForm;
   setForm: Dispatch<SetStateAction<TaskForm>>;
   modules: Module[];
+  errors?: { title?: string | null; moduleId?: string | null };
 }) {
   const fieldId = useId();
   const sections = useMemo(
@@ -24,14 +27,22 @@ export function TaskFormFields({
           htmlFor={`${fieldId}-title`}
           className="block text-xs font-bold uppercase tracking-wide"
         >
-          Task Title *
+          Task Title <span aria-hidden="true">*</span>
         </label>
         <input
           id={`${fieldId}-title`}
+          name="title"
+          required
+          {...errorProps(`${fieldId}-title-error`, errors?.title)}
           className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
           value={form.title}
           onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
         />
+        {errors?.title && (
+          <p id={`${fieldId}-title-error`} className="text-xs text-destructive">
+            {errors.title}
+          </p>
+        )}
       </div>
 
       <div className="space-y-1">
@@ -44,6 +55,8 @@ export function TaskFormFields({
         <input
           id={`${fieldId}-sort`}
           type="number"
+          inputMode="numeric"
+          pattern="-?[0-9]*"
           className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
           value={form.sortOrder}
           onChange={(e) => setForm((prev) => ({ ...prev, sortOrder: e.target.value }))}
@@ -55,10 +68,13 @@ export function TaskFormFields({
           htmlFor={`${fieldId}-module`}
           className="block text-xs font-bold uppercase tracking-wide"
         >
-          Module *
+          Module <span aria-hidden="true">*</span>
         </label>
         <select
           id={`${fieldId}-module`}
+          name="moduleId"
+          required
+          {...errorProps(`${fieldId}-module-error`, errors?.moduleId)}
           className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
           value={form.moduleId}
           onChange={(e) =>
@@ -72,6 +88,11 @@ export function TaskFormFields({
             </option>
           ))}
         </select>
+        {errors?.moduleId && (
+          <p id={`${fieldId}-module-error`} className="text-xs text-destructive">
+            {errors.moduleId}
+          </p>
+        )}
       </div>
 
       <div className="space-y-1">
@@ -220,6 +241,8 @@ export function TaskFormFields({
         <input
           id={`${fieldId}-recur`}
           type="number"
+          inputMode="numeric"
+          pattern="[0-9]*"
           className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
           value={form.recurDays}
           disabled={!form.isRecurring}

@@ -4,6 +4,8 @@ import { EMPTY_EQUIPMENT_FORM } from "./constants";
 import type { Equipment, EquipmentForm } from "./types";
 import { toForm } from "./utils";
 
+export const EQUIPMENT_NAME_REQUIRED = "Equipment name is required.";
+
 export function useEquipmentItemActions({
   householdId,
   loadData,
@@ -39,7 +41,7 @@ export function useEquipmentItemActions({
     setMessage(null);
     try {
       if (!createForm.name.trim()) {
-        setError("Equipment name is required.");
+        setError(EQUIPMENT_NAME_REQUIRED);
         return;
       }
       await apiFetch(`/equipment/${householdId}`, {
@@ -65,10 +67,14 @@ export function useEquipmentItemActions({
     }
   }, [householdId, createForm, reload, setError]);
 
-  const startEdit = useCallback((item: Equipment) => {
-    setEditingId(item.id);
-    setEditForm(toForm(item));
-  }, []);
+  const startEdit = useCallback(
+    (item: Equipment) => {
+      setError(null); // drop a stale create-form error
+      setEditingId(item.id);
+      setEditForm(toForm(item));
+    },
+    [setError]
+  );
 
   const cancelEdit = useCallback(() => {
     setEditingId(null);
@@ -76,6 +82,10 @@ export function useEquipmentItemActions({
 
   const saveItemEdit = useCallback(async () => {
     if (!householdId || !editingId) return;
+    if (!editForm.name.trim()) {
+      setError(EQUIPMENT_NAME_REQUIRED);
+      return;
+    }
 
     setSaving(true);
     setError(null);

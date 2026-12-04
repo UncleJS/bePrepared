@@ -152,6 +152,7 @@ export function DateTimeInput({
           type="text"
           inputMode="numeric"
           autoComplete="off"
+          aria-label={withSeconds ? "Time (HH:mm:ss)" : "Time (HH:mm)"}
           placeholder={withSeconds ? "HH:mm:ss" : "HH:mm"}
           pattern={withSeconds ? "\\d{2}:\\d{2}:\\d{2}" : "\\d{2}:\\d{2}"}
           maxLength={withSeconds ? 8 : 5}

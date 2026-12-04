@@ -7,12 +7,16 @@ export function useInventoryData() {
   const [categories, setCategories] = useState<InventoryCategory[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The message of the last failed list load. The page offers Retry only
+  // while this is the error on screen, not for validation or save errors.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const generation = useRef(0);
 
   const loadData = useCallback(async (householdId: string) => {
     const requestId = ++generation.current;
     setLoading(true);
     setError(null);
+    setLoadError(null);
     setItems([]);
     setCategories([]);
     try {
@@ -27,7 +31,9 @@ export function useInventoryData() {
       if (requestId !== generation.current) return;
       setItems([]);
       setCategories([]);
-      setError(e instanceof Error ? e.message : "Failed to load inventory.");
+      const message = e instanceof Error ? e.message : "Failed to load inventory.";
+      setError(message);
+      setLoadError(message);
     } finally {
       if (requestId === generation.current) setLoading(false);
     }
@@ -38,6 +44,7 @@ export function useInventoryData() {
     categories,
     loading,
     error,
+    loadError,
     setError,
     loadData,
     setItems,
