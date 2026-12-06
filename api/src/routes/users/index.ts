@@ -58,6 +58,13 @@ async function isActiveHousehold(householdId: string): Promise<boolean> {
 
 const HOUSEHOLD_INVALID = "Household not found or archived";
 
+/** Trim an email; null, "" and whitespace all mean "no email" (stored as NULL). */
+function normalizeEmail(email: string | null | undefined): string | null | undefined {
+  if (email === undefined) return undefined;
+  const trimmed = email?.trim() ?? "";
+  return trimmed === "" ? null : trimmed;
+}
+
 export const usersRoute = new Elysia({ prefix: "/users", tags: ["users"] })
 
   // GET /users — admin only; all non-archived users
@@ -110,7 +117,7 @@ export const usersRoute = new Elysia({ prefix: "/users", tags: ["users"] })
       }
 
       const updates: Partial<typeof users.$inferInsert> = {};
-      if (body.email !== undefined) updates.email = body.email;
+      if (body.email !== undefined) updates.email = normalizeEmail(body.email);
       if (body.username !== undefined) {
         // An unchanged legacy name is passed through so old accounts can still
         // save other fields; any new name must meet the username rule.
@@ -132,7 +139,7 @@ export const usersRoute = new Elysia({ prefix: "/users", tags: ["users"] })
       const changesCredentials =
         !!body.password ||
         (updates.username !== undefined && updates.username !== existing.username) ||
-        (updates.email !== undefined && updates.email !== existing.email);
+        (updates.email !== undefined && updates.email !== normalizeEmail(existing.email));
       if (changesCredentials) {
         if (!body.currentPassword) {
           set.status = 400;
@@ -181,7 +188,7 @@ export const usersRoute = new Elysia({ prefix: "/users", tags: ["users"] })
     {
       body: t.Partial(
         t.Object({
-          email: t.String({ maxLength: 255 }),
+          email: t.Union([t.String({ maxLength: 255 }), t.Null()]),
           username: t.String({ minLength: 1, maxLength: 100 }),
           password: t.String({ minLength: 8, maxLength: 255 }),
           currentPassword: t.String({ minLength: 1, maxLength: 255 }),
@@ -215,7 +222,7 @@ export const usersRoute = new Elysia({ prefix: "/users", tags: ["users"] })
         id,
         householdId: body.householdId,
         username: username.value,
-        email: body.email ?? null,
+        email: normalizeEmail(body.email) ?? null,
         passwordHash,
         isAdmin: body.isAdmin ?? false,
       });
@@ -255,7 +262,7 @@ export const usersRoute = new Elysia({ prefix: "/users", tags: ["users"] })
       }
 
       const updates: Partial<typeof users.$inferInsert> = {};
-      if (body.email !== undefined) updates.email = body.email;
+      if (body.email !== undefined) updates.email = normalizeEmail(body.email);
       if (body.username !== undefined) {
         const trimmed = body.username.trim();
         if (trimmed !== existing.username) {
@@ -328,7 +335,7 @@ export const usersRoute = new Elysia({ prefix: "/users", tags: ["users"] })
     {
       body: t.Partial(
         t.Object({
-          email: t.String({ maxLength: 255 }),
+          email: t.Union([t.String({ maxLength: 255 }), t.Null()]),
           username: t.String({ minLength: 1, maxLength: 100 }),
           password: t.String({ minLength: 8, maxLength: 255 }),
           householdId: t.String({ minLength: 1, maxLength: 36 }),

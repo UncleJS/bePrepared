@@ -245,6 +245,24 @@ describe("PATCH /users/me", () => {
     expect(updates.at(-1)?.username).toBe("alice2");
   });
 
+  it("clears the email with null or an empty string, given the current password", async () => {
+    for (const cleared of [null, "", "   "]) {
+      me = await makeUser();
+      const token = bearerFor(me);
+      const before = updates.length;
+      expect((await send("PATCH", "/users/me", { email: cleared }, token)).status).toBe(400);
+      expect(updates).toHaveLength(before);
+      const ok = await send(
+        "PATCH",
+        "/users/me",
+        { email: cleared, currentPassword: "right-password" },
+        token
+      );
+      expect(ok.status).toBe(200);
+      expect(updates.at(-1)?.email).toBeNull();
+    }
+  });
+
   it("does not ask for the password when the values are unchanged", async () => {
     me = await makeUser();
     const res = await send(

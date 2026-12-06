@@ -107,7 +107,8 @@ function AdminUserManager({
     try {
       const body: Record<string, unknown> = {
         username: editState.username,
-        email: editState.email || undefined,
+        // An emptied field removes the address.
+        email: editState.email.trim() || null,
         householdId: editState.householdId,
         isAdmin: editState.isAdmin,
       };
@@ -520,14 +521,14 @@ function MyProfileEditor({ me }: { me: User }) {
     if (password && password.length < 8) {
       errs.password = "Password must be at least 8 characters.";
     }
+    // An emptied email field removes the address (sent as null).
+    const emailChanged = (email.trim() || null) !== (saved.email?.trim() || null);
     // The API asks for the current password before it changes any sign-in
     // detail: username, email or password.
     const credentialsChanged =
       Boolean(password) ||
       username.trim() !== saved.username ||
-      // An emptied field is not sent (the API can't clear an email), so only
-      // a new non-empty address counts.
-      (email.trim() !== "" && email.trim() !== (saved.email ?? ""));
+      emailChanged;
     if (credentialsChanged && !currentPassword) {
       errs.currentPassword = "Enter your current password to change your username, email or password.";
     }
@@ -539,10 +540,8 @@ function MyProfileEditor({ me }: { me: User }) {
       return;
     }
     try {
-      const body: Record<string, unknown> = {
-        email: email.trim() || undefined,
-        username: username.trim(),
-      };
+      const body: Record<string, unknown> = { username: username.trim() };
+      if (emailChanged) body.email = email.trim() || null;
       if (password) body.password = password;
       if (credentialsChanged) body.currentPassword = currentPassword;
 
