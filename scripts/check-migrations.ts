@@ -3,7 +3,7 @@ import path from "path";
 
 const dir = path.join(import.meta.dir, "../api/src/db/migrations");
 const journal = JSON.parse(readFileSync(path.join(dir, "meta/_journal.json"), "utf8")) as {
-  entries: { tag: string }[];
+  entries: { idx: number; tag: string; when: number }[];
 };
 
 const tags = new Set(journal.entries.map((entry) => entry.tag));
@@ -23,6 +23,19 @@ for (const tag of tags) {
     failed = true;
   }
 }
+
+// The drizzle migrator only applies entries newer than the last one applied,
+// so an entry dated before its predecessor is silently skipped on databases
+// that were migrated in between.
+journal.entries.forEach((entry, i) => {
+  const prev = journal.entries[i - 1];
+  if (prev && entry.when <= prev.when) {
+    console.error(
+      `Journal timestamp not increasing: ${entry.tag} (${entry.when}) after ${prev.tag} (${prev.when})`
+    );
+    failed = true;
+  }
+});
 
 if (failed) process.exit(1);
 console.log(`Migration journal matches ${files.length} SQL files.`);
