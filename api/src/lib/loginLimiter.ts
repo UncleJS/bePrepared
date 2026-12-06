@@ -148,7 +148,10 @@ export class LoginLimiter {
   }
 
   /** `ip` is null when the client address is unknown; those share the pair buckets. */
-  reserve(ip: string | null, username: string): (Reservation & { ticket: LoginTicket }) | Rejection {
+  reserve(
+    ip: string | null,
+    username: string
+  ): (Reservation & { ticket: LoginTicket }) | Rejection {
     const ticket: LoginTicket = { ip: ip ?? "unknown", user: normalizeLoginUsername(username) };
     const buckets: Bucket[] = [{ key: pairKey(ticket), max: this.opts.pairMax }];
     if (!this.isKnownGood(ticket)) {

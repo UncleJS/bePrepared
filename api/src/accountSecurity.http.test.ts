@@ -279,7 +279,9 @@ describe("PATCH /users/me", () => {
     const token = bearerFor(me);
     const guess = (pw: string) =>
       send("PATCH", "/users/me", { password: "new-password-1", currentPassword: pw }, token);
-    const codes = await Promise.all(Array.from({ length: 8 }, async () => (await guess("x")).status));
+    const codes = await Promise.all(
+      Array.from({ length: 8 }, async () => (await guess("x")).status)
+    );
     expect(codes.filter((s) => s === 401)).toHaveLength(5);
     expect(codes.filter((s) => s === 429)).toHaveLength(3);
     expect((await guess("right-password")).status).toBe(429);
@@ -344,9 +346,13 @@ describe("admin user management", () => {
     me = await admin();
     const token = bearerFor(me);
     household = null;
-    expect((await send("PATCH", "/users/admin-1", { householdId: "nope" }, token)).status).toBe(400);
+    expect((await send("PATCH", "/users/admin-1", { householdId: "nope" }, token)).status).toBe(
+      400
+    );
     household = { id: "nope", archivedAtUTC: new Date() };
-    expect((await send("PATCH", "/users/admin-1", { householdId: "nope" }, token)).status).toBe(400);
+    expect((await send("PATCH", "/users/admin-1", { householdId: "nope" }, token)).status).toBe(
+      400
+    );
     expect(updates).toHaveLength(0);
   });
 

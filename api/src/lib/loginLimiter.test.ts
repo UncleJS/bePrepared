@@ -1,12 +1,20 @@
 import { describe, expect, it } from "bun:test";
-import { AttemptLimiter, LoginLimiter, normalizeLoginUsername, resolveClientIp } from "./loginLimiter";
+import {
+  AttemptLimiter,
+  LoginLimiter,
+  normalizeLoginUsername,
+  resolveClientIp,
+} from "./loginLimiter";
 
 function clock(start = 1_000_000) {
   let t = start;
   return { now: () => t, advance: (ms: number) => (t += ms) };
 }
 
-function limiter(c = clock(), overrides: Partial<ConstructorParameters<typeof LoginLimiter>[0]> = {}) {
+function limiter(
+  c = clock(),
+  overrides: Partial<ConstructorParameters<typeof LoginLimiter>[0]> = {}
+) {
   return new LoginLimiter({
     windowMs: 60_000,
     pairMax: 5,
@@ -40,7 +48,12 @@ describe("AttemptLimiter", () => {
   it("counts nothing when any bucket is full", () => {
     const l = new AttemptLimiter(60_000);
     l.reserve([{ key: "full", max: 1 }]);
-    expect(l.reserve([{ key: "free", max: 5 }, { key: "full", max: 1 }]).ok).toBe(false);
+    expect(
+      l.reserve([
+        { key: "free", max: 5 },
+        { key: "full", max: 1 },
+      ]).ok
+    ).toBe(false);
     expect(l.count("free")).toBe(0);
   });
 
@@ -185,7 +198,9 @@ describe("resolveClientIp", () => {
     expect(resolveClientIp(req({ "x-forwarded-for": "1.2.3.4, " }), { trustProxy: true })).toBe(
       "1.2.3.4"
     );
-    expect(resolveClientIp(req({ "x-real-ip": " 5.5.5.5 " }), { trustProxy: true })).toBe("5.5.5.5");
+    expect(resolveClientIp(req({ "x-real-ip": " 5.5.5.5 " }), { trustProxy: true })).toBe(
+      "5.5.5.5"
+    );
     expect(resolveClientIp(req({}), { trustProxy: true, socketIp: "10.0.0.1" })).toBe("10.0.0.1");
   });
 });

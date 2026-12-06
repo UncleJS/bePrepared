@@ -15,7 +15,14 @@ describe("safeCallbackUrl", () => {
   });
 
   it("rejects control characters that URL parsing strips", () => {
-    for (const raw of ["/\t/evil.com", "/\n/evil.com", "/\r/evil.com", "/\u0000x", "/a\u007fb", "/\t\t/evil.com"]) {
+    for (const raw of [
+      "/\t/evil.com",
+      "/\n/evil.com",
+      "/\r/evil.com",
+      "/\u0000x",
+      "/a\u007fb",
+      "/\t\t/evil.com",
+    ]) {
       expect(safeCallbackUrl(raw)).toBe("/dashboard");
     }
   });

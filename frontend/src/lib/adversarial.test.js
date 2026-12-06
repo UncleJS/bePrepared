@@ -6,14 +6,20 @@
  *     bun test --cwd /app/frontend src/lib/adversarial.test.js
  */
 import { describe, expect, it } from "bun:test";
+import { env } from "bun";
 import { safeCallbackUrl } from "./safeCallbackUrl";
 import { daysUntil, fmtDate } from "./api";
 
 const ORIGIN = "http://localhost:10092";
 
-describe.skipIf(process.env.ADV !== "1")("adversarial: frontend helpers", () => {
+describe.skipIf(env.ADV !== "1")("adversarial: frontend helpers", () => {
   it("callback URLs never resolve to another origin (tab/newline are stripped by URL parsing)", () => {
-    for (const raw of ["/\t/example.com", "/\n/example.com", "/\r/example.com", "/%2F%2Fexample.com"]) {
+    for (const raw of [
+      "/\t/example.com",
+      "/\n/example.com",
+      "/\r/example.com",
+      "/%2F%2Fexample.com",
+    ]) {
       const out = safeCallbackUrl(raw);
       expect({ raw, origin: new URL(out, ORIGIN).origin }).toEqual({ raw, origin: ORIGIN });
     }

@@ -526,11 +526,10 @@ function MyProfileEditor({ me }: { me: User }) {
     // The API asks for the current password before it changes any sign-in
     // detail: username, email or password.
     const credentialsChanged =
-      Boolean(password) ||
-      username.trim() !== saved.username ||
-      emailChanged;
+      Boolean(password) || username.trim() !== saved.username || emailChanged;
     if (credentialsChanged && !currentPassword) {
-      errs.currentPassword = "Enter your current password to change your username, email or password.";
+      errs.currentPassword =
+        "Enter your current password to change your username, email or password.";
     }
     setFieldErrors(errs);
     const firstError = errs.password ?? errs.currentPassword;

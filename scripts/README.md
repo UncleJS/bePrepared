@@ -68,7 +68,7 @@ $EDITOR .env
 | `rebuild.sh`   | Rebuild one or more container images and restart affected services             | `api`, `worker`, `frontend` (positional, default: all)                                             |
 | `start.sh`     | Start the full pod                                                             | —                                                                                                  |
 | `stop.sh`      | Stop the full pod                                                              | —                                                                                                  |
-| `restart.sh`   | Restart the pod (stop.sh, then start.sh) or a single service                                            | `api`, `worker`, `frontend`, `db` (positional, default: pod)                                       |
+| `restart.sh`   | Restart the pod (stop.sh, then start.sh) or a single service                   | `api`, `worker`, `frontend`, `db` (positional, default: pod)                                       |
 | `status.sh`    | Check systemd unit status + API `/health` + frontend reachability              | —                                                                                                  |
 | `logs.sh`      | Tail journalctl logs                                                           | `api`, `worker`, `frontend`, `db` (positional, default: all); extra args forwarded to `journalctl` |
 | `db.sh`        | Run DB migrations and/or seed inside the API container                         | `migrate`, `seed`, `migrate+seed` (required subcommand)                                            |
@@ -145,14 +145,14 @@ Kept by default: the named volumes (database data) and the Quadlet units in `~/.
 
 ### Options
 
-| Option               | Description                                                                                               |
-| -------------------- | --------------------------------------------------------------------------------------------------------- |
-| `--purge`            | Also delete the named volumes (`systemd-beprepared-db`, `systemd-beprepared-dev`, `systemd-beprepared-dev-db`) — **destroys all database data** |
-| `--remove-quadlets`  | Also delete the Quadlet units from `~/.config/containers/systemd/` and run `daemon-reload`                |
-| `--keep-base-images` | Keep the pulled base images (mariadb, bun)                                                                |
-| `--remove-volumes`   | Alias of `--purge`                                                                                        |
-| `--yes`, `--remove-images` | Accepted for compatibility; no-ops (the script never prompts, images are removed by default)        |
-| `-h, --help`         | Show help and exit                                                                                        |
+| Option                     | Description                                                                                                                                     |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--purge`                  | Also delete the named volumes (`systemd-beprepared-db`, `systemd-beprepared-dev`, `systemd-beprepared-dev-db`) — **destroys all database data** |
+| `--remove-quadlets`        | Also delete the Quadlet units from `~/.config/containers/systemd/` and run `daemon-reload`                                                      |
+| `--keep-base-images`       | Keep the pulled base images (mariadb, bun)                                                                                                      |
+| `--remove-volumes`         | Alias of `--purge`                                                                                                                              |
+| `--yes`, `--remove-images` | Accepted for compatibility; no-ops (the script never prompts, images are removed by default)                                                    |
+| `-h, --help`               | Show help and exit                                                                                                                              |
 
 At the end the script checks Podman and the unit directory for leftovers and exits non-zero if anything that should be gone remains.
 
@@ -478,8 +478,8 @@ On every container start, in this order:
 
 ### Ports
 
-| Server   | Container port | Host port | URL                        |
-| -------- | -------------- | --------- | -------------------------- |
+| Server   | Container port | Host port | URL                         |
+| -------- | -------------- | --------- | --------------------------- |
 | API      | 9995           | 10093     | http://localhost:10093      |
 | Swagger  | 9995           | 10093     | http://localhost:10093/docs |
 | Frontend | 9999           | 10092     | http://localhost:10092      |
@@ -570,8 +570,8 @@ In order:
 
 ### Ports
 
-| Server   | Host port | URL                        |
-| -------- | --------- | -------------------------- |
+| Server   | Host port | URL                         |
+| -------- | --------- | --------------------------- |
 | API      | 10093     | http://localhost:10093      |
 | Swagger  | 10093     | http://localhost:10093/docs |
 | Frontend | 10092     | http://localhost:10092      |

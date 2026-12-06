@@ -220,14 +220,14 @@ In the UI:
 
 [↑ TOC](#table-of-contents)
 
-| Problem               | Quick fix                                                           |
-| --------------------- | ------------------------------------------------------------------- | ---------- | ----------------------- | ------------------------------------------------------- |
-| API not responding    | `systemctl --user restart beprepared-api`                           |
-| No alerts generating  | `systemctl --user restart beprepared-worker`                        |
-| Frontend shows blank  | `systemctl --user restart beprepared-frontend`                      |
-| DB connection refused | `systemctl --user status beprepared-db` — check logs for init state |
+| Problem               | Quick fix                                                                                 |
+| --------------------- | ----------------------------------------------------------------------------------------- | --- | ----------------------- | ------------------------------------------------------- |
+| API not responding    | `systemctl --user restart beprepared-api`                                                 |
+| No alerts generating  | `systemctl --user restart beprepared-worker`                                              |
+| Frontend shows blank  | `systemctl --user restart beprepared-frontend`                                            |
+| DB connection refused | `systemctl --user status beprepared-db` — check logs for init state                       |
 | Port 10090 taken      | Find the process with `ss -tlnp \| grep 10090`; host ports are set in `scripts/common.sh` |
-| Migrations fail       | Check `DATABASE_URL` in `.env`; ensure DB is up first               |            | Old image still running | Rebuild image then `systemctl --user restart <service>` |
+| Migrations fail       | Check `DATABASE_URL` in `.env`; ensure DB is up first                                     |     | Old image still running | Rebuild image then `systemctl --user restart <service>` |
 
 Full troubleshooting guide: `docs/11-operations-podman.md` Section 10.
 

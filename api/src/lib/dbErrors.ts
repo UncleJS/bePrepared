@@ -21,7 +21,8 @@ export function isDbUnavailable(error: unknown): boolean {
     if (typeof e !== "object") return false;
     const err = e as { code?: unknown; message?: unknown; cause?: unknown };
     if (typeof err.code === "string" && DB_UNAVAILABLE_CODES.has(err.code)) return true;
-    if (typeof err.message === "string" && /connection is in closed state/i.test(err.message)) return true;
+    if (typeof err.message === "string" && /connection is in closed state/i.test(err.message))
+      return true;
     e = err.cause;
   }
   return false;

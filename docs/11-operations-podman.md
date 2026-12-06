@@ -464,23 +464,23 @@ Record for each drill:
 
 Copy `.env.example` to `.env` and fill in values. `scripts/split-env.sh` (run by install/update) writes `.env.db`, `.env.api`, `.env.worker`, and `.env.frontend` from that file — edit only `.env`.
 
-| Variable                             | Required | Default                 | Notes                                                    |
-| ------------------------------------ | -------- | ----------------------- | -------------------------------------------------------- |
-| `DB_HOST`                            | yes      | `127.0.0.1`             | Inside pod: use `127.0.0.1` (shared pod network)         |
-| `DB_PORT`                            | no       | `3306`                  |                                                          |
-| `DB_NAME`                            | yes      | `beprepared`            |                                                          |
-| `DB_USER`                            | yes      | —                       |                                                          |
-| `DB_PASSWORD`                        | yes      | —                       |                                                          |
-| `DB_ROOT_PASSWORD`                   | yes      | —                       | MariaDB container only                                   |
-| `DATABASE_URL`                       | yes      | —                       | `mysql://user:pass@host:3306/dbname`                     |
-| `PORT`                               | no       | `9995`                  | API listen port (internal)                               |
+| Variable                             | Required | Default                  | Notes                                                                     |
+| ------------------------------------ | -------- | ------------------------ | ------------------------------------------------------------------------- |
+| `DB_HOST`                            | yes      | `127.0.0.1`              | Inside pod: use `127.0.0.1` (shared pod network)                          |
+| `DB_PORT`                            | no       | `3306`                   |                                                                           |
+| `DB_NAME`                            | yes      | `beprepared`             |                                                                           |
+| `DB_USER`                            | yes      | —                        |                                                                           |
+| `DB_PASSWORD`                        | yes      | —                        |                                                                           |
+| `DB_ROOT_PASSWORD`                   | yes      | —                        | MariaDB container only                                                    |
+| `DATABASE_URL`                       | yes      | —                        | `mysql://user:pass@host:3306/dbname`                                      |
+| `PORT`                               | no       | `9995`                   | API listen port (internal)                                                |
 | `VITE_API_URL`                       | no       | `http://localhost:10091` | Browser API base URL (baked at Vite build time); empty = instance default |
-| `CORS_ORIGINS`                       | no       | `http://localhost:10090` | Comma-separated allowed browser origins; empty = instance default |
-| `ALLOW_LOCALHOST_CORS_IN_PRODUCTION` | no       | `true`                  | Localhost install default; set false for a public origin |
-| `AUTH_SECRET`                        | yes      | —                       | Random secret for JWT signing; `openssl rand -base64 32` |
-| `AUTH_ENABLED`                       | no       | `true`                  | Set `false` only for local dev (never in production)     |
-| `WORKER_INTERVAL_MS`                 | no       | `900000`                | Alert worker interval (ms); default 15 min; max ~6 hours |
-| `NODE_ENV`                           | no       | `production`            |                                                          |
+| `CORS_ORIGINS`                       | no       | `http://localhost:10090` | Comma-separated allowed browser origins; empty = instance default         |
+| `ALLOW_LOCALHOST_CORS_IN_PRODUCTION` | no       | `true`                   | Localhost install default; set false for a public origin                  |
+| `AUTH_SECRET`                        | yes      | —                        | Random secret for JWT signing; `openssl rand -base64 32`                  |
+| `AUTH_ENABLED`                       | no       | `true`                   | Set `false` only for local dev (never in production)                      |
+| `WORKER_INTERVAL_MS`                 | no       | `900000`                 | Alert worker interval (ms); default 15 min; max ~6 hours                  |
+| `NODE_ENV`                           | no       | `production`             |                                                                           |
 
 ---
 

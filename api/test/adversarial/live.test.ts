@@ -24,7 +24,13 @@ const RUN = `adv-${Date.now().toString(36)}`;
 
 type Res = { status: number; body: any; ms: number };
 
-async function call(token: string | null, method: string, path: string, body?: unknown, raw?: string): Promise<Res> {
+async function call(
+  token: string | null,
+  method: string,
+  path: string,
+  body?: unknown,
+  raw?: string
+): Promise<Res> {
   const headers: Record<string, string> = {};
   if (token) headers.authorization = `Bearer ${token}`;
   if (body !== undefined || raw !== undefined) headers["content-type"] = "application/json";
@@ -64,16 +70,27 @@ describe.skipIf(!ENABLED)("adversarial: live API", () => {
     admin = await login(ADMIN_USER, ADMIN_PASSWORD);
     hA = (await call(admin, "POST", "/households/", { name: `${RUN} A` })).body.id;
     hB = (await call(admin, "POST", "/households/", { name: `${RUN} B` })).body.id;
-    for (const [u, h] of [[`${RUN}-a`, hA], [`${RUN}-b`, hB]] as const) {
-      await call(admin, "POST", "/users/", { username: u, password: "adv-password-1", householdId: h });
+    for (const [u, h] of [
+      [`${RUN}-a`, hA],
+      [`${RUN}-b`, hB],
+    ] as const) {
+      await call(admin, "POST", "/users/", {
+        username: u,
+        password: "adv-password-1",
+        householdId: h,
+      });
     }
     userA = await login(`${RUN}-a`, "adv-password-1");
     userB = await login(`${RUN}-b`, "adv-password-1");
     itemA = (await call(userA, "POST", `/inventory/${hA}/items`, { name: "A item" })).body.id;
-    itemB = (await call(userB, "POST", `/inventory/${hB}/items`, { name: "B item", notes: "B private" })).body.id;
+    itemB = (
+      await call(userB, "POST", `/inventory/${hB}/items`, { name: "B item", notes: "B private" })
+    ).body.id;
     lotB = (await call(userB, "POST", `/inventory/${hB}/items/${itemB}/lots`, { qty: 5 })).body.id;
     equipB = (await call(userB, "POST", `/equipment/${hB}`, { name: "B generator" })).body.id;
-    profileB = (await call(userB, "POST", `/households/${hB}/profiles`, { name: "B prof", peopleCount: 3 })).body.id;
+    profileB = (
+      await call(userB, "POST", `/households/${hB}/profiles`, { name: "B prof", peopleCount: 3 })
+    ).body.id;
   });
 
   // ── E. Authentication and authorization ──────────────────────────────────
@@ -102,7 +119,10 @@ describe.skipIf(!ENABLED)("adversarial: live API", () => {
         `/settings/${hB}/policies`,
         `/planning/${hB}/shelter_in_place`,
       ]) {
-        expect({ path, status: (await call(userA, "GET", path)).status }).toEqual({ path, status: 403 });
+        expect({ path, status: (await call(userA, "GET", path)).status }).toEqual({
+          path,
+          status: 403,
+        });
       }
     });
 
@@ -128,9 +148,16 @@ describe.skipIf(!ENABLED)("adversarial: live API", () => {
 
     it("a password change revokes older tokens", async () => {
       const u = `${RUN}-pw`;
-      await call(admin, "POST", "/users/", { username: u, password: "adv-password-1", householdId: hA });
+      await call(admin, "POST", "/users/", {
+        username: u,
+        password: "adv-password-1",
+        householdId: hA,
+      });
       const old = await login(u, "adv-password-1");
-      await call(old, "PATCH", "/users/me", { password: "adv-password-2", currentPassword: "adv-password-1" });
+      await call(old, "PATCH", "/users/me", {
+        password: "adv-password-2",
+        currentPassword: "adv-password-1",
+      });
       expect((await call(old, "GET", "/users/me")).status).toBe(401);
     });
 
@@ -140,7 +167,11 @@ describe.skipIf(!ENABLED)("adversarial: live API", () => {
       "failed logins from one client do not lock out the real user on another",
       async () => {
         const u = `${RUN}-lock`;
-        await call(admin, "POST", "/users/", { username: u, password: "adv-password-1", householdId: hA });
+        await call(admin, "POST", "/users/", {
+          username: u,
+          password: "adv-password-1",
+          householdId: hA,
+        });
         const from = (ip: string, password: string) =>
           fetch(`${BASE}/auth/login`, {
             method: "POST",
@@ -155,18 +186,28 @@ describe.skipIf(!ENABLED)("adversarial: live API", () => {
 
     it("changing username or email needs the current password", async () => {
       const u = `${RUN}-cred`;
-      await call(admin, "POST", "/users/", { username: u, password: "adv-password-1", householdId: hA });
+      await call(admin, "POST", "/users/", {
+        username: u,
+        password: "adv-password-1",
+        householdId: hA,
+      });
       const tok = await login(u, "adv-password-1");
       expect((await call(tok, "PATCH", "/users/me", { username: `${u}-x` })).status).toBe(400);
       expect((await call(tok, "PATCH", "/users/me", { email: "x@example.com" })).status).toBe(400);
       expect(
-        (await call(tok, "PATCH", "/users/me", { email: "x@example.com", currentPassword: "wrong" })).status
+        (
+          await call(tok, "PATCH", "/users/me", {
+            email: "x@example.com",
+            currentPassword: "wrong",
+          })
+        ).status
       ).toBeGreaterThanOrEqual(400);
       expect((await call(tok, "GET", "/users/me")).body.email ?? null).toBeNull();
     });
 
     it("login timing does not reveal whether a username exists", async () => {
-      const t = async (u: string) => (await call(null, "POST", "/auth/login", { username: u, password: "x" })).ms;
+      const t = async (u: string) =>
+        (await call(null, "POST", "/auth/login", { username: u, password: "x" })).ms;
       const existing = (await t(`${RUN}-a`)) + (await t(`${RUN}-b`));
       const missing = (await t(`${RUN}-nobody1`)) + (await t(`${RUN}-nobody2`));
       expect(existing / Math.max(missing, 1)).toBeLessThan(5);
@@ -174,9 +215,15 @@ describe.skipIf(!ENABLED)("adversarial: live API", () => {
 
     it("parallel bad logins cannot exceed the 5-per-window limit", async () => {
       const u = `${RUN}-race`;
-      await call(admin, "POST", "/users/", { username: u, password: "adv-password-1", householdId: hA });
+      await call(admin, "POST", "/users/", {
+        username: u,
+        password: "adv-password-1",
+        householdId: hA,
+      });
       const codes = await Promise.all(
-        Array.from({ length: 20 }, () => call(null, "POST", "/auth/login", { username: u, password: "bad" }))
+        Array.from({ length: 20 }, () =>
+          call(null, "POST", "/auth/login", { username: u, password: "bad" })
+        )
       );
       expect(codes.filter((r) => r.status === 401).length).toBeLessThanOrEqual(5);
     });
@@ -186,7 +233,10 @@ describe.skipIf(!ENABLED)("adversarial: live API", () => {
   describe("A. input", () => {
     it("an empty PATCH body is a 400, never a 500", async () => {
       for (const path of [`/households/${hA}`, `/inventory/${hA}/items/${itemA}`]) {
-        expect({ path, status: (await call(userA, "PATCH", path, {})).status }).toEqual({ path, status: 400 });
+        expect({ path, status: (await call(userA, "PATCH", path, {})).status }).toEqual({
+          path,
+          status: 400,
+        });
       }
     });
 
@@ -198,29 +248,46 @@ describe.skipIf(!ENABLED)("adversarial: live API", () => {
     });
 
     it("policy values the DB column can't hold are a 4xx, not a 500", async () => {
-      const r = await call(userA, "PUT", `/settings/${hA}/policies/water_liters_per_person_per_day`, {
-        unit: "liters",
-        valueDecimal: 1_000_000,
-      });
+      const r = await call(
+        userA,
+        "PUT",
+        `/settings/${hA}/policies/water_liters_per_person_per_day`,
+        {
+          unit: "liters",
+          valueDecimal: 1_000_000,
+        }
+      );
       expect(r.status).toBe(422);
     });
 
     it("unknown policy keys are rejected", async () => {
-      const r = await call(userA, "PUT", `/settings/${hA}/policies/${encodeURIComponent("a' OR '1'='1")}`, {
-        unit: "x",
-        valueDecimal: 1,
-      });
+      const r = await call(
+        userA,
+        "PUT",
+        `/settings/${hA}/policies/${encodeURIComponent("a' OR '1'='1")}`,
+        {
+          unit: "x",
+          valueDecimal: 1,
+        }
+      );
       expect(r.status).toBeGreaterThanOrEqual(400);
     });
 
     it("whitespace-only names and malformed slugs are rejected", async () => {
-      expect((await call(userA, "POST", `/inventory/${hA}/items`, { name: "   " })).status).toBe(422);
-      const slug = await call(userA, "POST", `/inventory/${hA}/categories`, { name: "s", slug: "has spaces/../X" });
+      expect((await call(userA, "POST", `/inventory/${hA}/items`, { name: "   " })).status).toBe(
+        422
+      );
+      const slug = await call(userA, "POST", `/inventory/${hA}/categories`, {
+        name: "s",
+        slug: "has spaces/../X",
+      });
       expect(slug.status).toBe(422);
     });
 
     it("oversized bodies get 413", async () => {
-      const r = await call(userA, "PATCH", `/inventory/${hA}/items/${itemA}`, { notes: "n".repeat(2_000_000) });
+      const r = await call(userA, "PATCH", `/inventory/${hA}/items/${itemA}`, {
+        notes: "n".repeat(2_000_000),
+      });
       expect(r.status).toBe(413);
     });
   });
@@ -229,22 +296,33 @@ describe.skipIf(!ENABLED)("adversarial: live API", () => {
   describe("A. dates", () => {
     it("impossible calendar dates are rejected, not rolled over", async () => {
       for (const d of ["2026-02-29", "2026-02-30", "2026-04-31", "2026-12-06T24:00:00Z"]) {
-        const r = await call(userA, "POST", `/inventory/${hA}/items/${itemA}/lots`, { qty: 1, expiresAt: d });
+        const r = await call(userA, "POST", `/inventory/${hA}/items/${itemA}/lots`, {
+          qty: 1,
+          expiresAt: d,
+        });
         expect({ d, status: r.status }).toEqual({ d, status: 400 });
       }
     });
 
     it("leap day in a leap year is kept exactly", async () => {
-      const r = await call(userA, "POST", `/inventory/${hA}/items/${itemA}/lots`, { qty: 1, expiresAt: "2028-02-29" });
+      const r = await call(userA, "POST", `/inventory/${hA}/items/${itemA}/lots`, {
+        qty: 1,
+        expiresAt: "2028-02-29",
+      });
       expect(r.status).toBe(200);
       expect(String(r.body.expiresAt).slice(0, 10)).toBe("2028-02-29");
     });
 
     it("out-of-range years are a 4xx, never a DB 500", async () => {
       const sched = await call(userA, "POST", `/equipment/${hA}`, { name: "date eq" });
-      const s = await call(userA, "POST", `/maintenance/${hA}/${sched.body.id}/schedules`, { name: "s", calDays: 30 });
+      const s = await call(userA, "POST", `/maintenance/${hA}/${sched.body.id}/schedules`, {
+        name: "s",
+        calDays: 30,
+      });
       for (const d of ["1969-12-31", "9999-12-31"]) {
-        const r = await call(userA, "POST", `/maintenance/${hA}/schedules/${s.body.id}/events`, { performedAtUTC: d });
+        const r = await call(userA, "POST", `/maintenance/${hA}/schedules/${s.body.id}/events`, {
+          performedAtUTC: d,
+        });
         expect({ d, status: r.status }).toEqual({ d, status: 400 });
       }
       const overflow = await call(userA, "POST", `/inventory/${hA}/items/${itemA}/lots`, {
@@ -257,7 +335,9 @@ describe.skipIf(!ENABLED)("adversarial: live API", () => {
 
     it("an empty date string on PATCH is a 4xx, not a 500", async () => {
       const e = await call(userA, "POST", `/equipment/${hA}`, { name: "empty date eq" });
-      expect((await call(userA, "PATCH", `/equipment/${hA}/${e.body.id}`, { acquiredAt: "" })).status).toBeLessThan(500);
+      expect(
+        (await call(userA, "PATCH", `/equipment/${hA}/${e.body.id}`, { acquiredAt: "" })).status
+      ).toBeLessThan(500);
     });
 
     it("a lot cannot expire before it was acquired", async () => {
@@ -273,8 +353,16 @@ describe.skipIf(!ENABLED)("adversarial: live API", () => {
   // ── B. Combinations ──────────────────────────────────────────────────────
   describe("B. combinations", () => {
     it("at most one default people profile per household", async () => {
-      await call(userA, "POST", `/households/${hA}/profiles`, { name: "d1", peopleCount: 2, isDefault: true });
-      await call(userA, "POST", `/households/${hA}/profiles`, { name: "d2", peopleCount: 2, isDefault: true });
+      await call(userA, "POST", `/households/${hA}/profiles`, {
+        name: "d1",
+        peopleCount: 2,
+        isDefault: true,
+      });
+      await call(userA, "POST", `/households/${hA}/profiles`, {
+        name: "d2",
+        peopleCount: 2,
+        isDefault: true,
+      });
       const list = (await call(userA, "GET", `/households/${hA}/profiles`)).body;
       expect(list.filter((p: any) => p.isDefault).length).toBe(1);
     });
@@ -302,14 +390,21 @@ describe.skipIf(!ENABLED)("adversarial: live API", () => {
     });
 
     it("PATCH on an archived item is a 404", async () => {
-      const x = (await call(userA, "POST", `/inventory/${hA}/items`, { name: "to delete" })).body.id;
+      const x = (await call(userA, "POST", `/inventory/${hA}/items`, { name: "to delete" })).body
+        .id;
       expect((await call(userA, "DELETE", `/inventory/${hA}/items/${x}`)).status).toBe(200);
-      expect((await call(userA, "PATCH", `/inventory/${hA}/items/${x}`, { name: "zombie" })).status).toBe(404);
+      expect(
+        (await call(userA, "PATCH", `/inventory/${hA}/items/${x}`, { name: "zombie" })).status
+      ).toBe(404);
     });
 
     it("archived users lose access on their next request", async () => {
       const u = `${RUN}-arch`;
-      const created = await call(admin, "POST", "/users/", { username: u, password: "adv-password-1", householdId: hA });
+      const created = await call(admin, "POST", "/users/", {
+        username: u,
+        password: "adv-password-1",
+        householdId: hA,
+      });
       const tok = await login(u, "adv-password-1");
       await call(admin, "DELETE", `/users/${created.body.id}`);
       expect((await call(tok, "GET", "/users/me")).status).toBe(401);

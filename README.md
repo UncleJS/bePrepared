@@ -60,22 +60,22 @@ All host ports live in the registered range **10090–10099** (00_repoMan regist
 
 `deploy/quadlet/beprepared.pod`, installed by `scripts/install.sh`.
 
-| Service                 | Host port | Container port | URL                         |
-| ----------------------- | --------- | -------------- | --------------------------- |
-| Frontend (Vite + React) | 10090     | 9999           | http://localhost:10090      |
-| API (Elysia)            | 10091     | 9995           | http://localhost:10091      |
-| MariaDB                 | —         | 3306           | pod-internal only           |
+| Service                 | Host port | Container port | URL                    |
+| ----------------------- | --------- | -------------- | ---------------------- |
+| Frontend (Vite + React) | 10090     | 9999           | http://localhost:10090 |
+| API (Elysia)            | 10091     | 9995           | http://localhost:10091 |
+| MariaDB                 | —         | 3306           | pod-internal only      |
 
 ### Dev
 
 `.quadlet/beprepared-dev-pod.pod`, installed by `scripts/dev.sh`.
 
-| Service                 | Host port | Container port | URL                         |
-| ----------------------- | --------- | -------------- | --------------------------- |
-| Frontend (Vite dev)     | 10092     | 9999           | http://localhost:10092      |
-| API (Elysia)            | 10093     | 9995           | http://localhost:10093      |
-| API Swagger docs        | 10093     | 9995           | http://localhost:10093/docs |
-| MariaDB                 | —         | 3306           | pod-internal only           |
+| Service             | Host port | Container port | URL                         |
+| ------------------- | --------- | -------------- | --------------------------- |
+| Frontend (Vite dev) | 10092     | 9999           | http://localhost:10092      |
+| API (Elysia)        | 10093     | 9995           | http://localhost:10093      |
+| API Swagger docs    | 10093     | 9995           | http://localhost:10093/docs |
+| MariaDB             | —         | 3306           | pod-internal only           |
 
 ### Parallel instances
 
@@ -91,19 +91,19 @@ An `.env` made from an older `.env.example` may still set `VITE_API_URL=http://l
 
 All scripts live in [`scripts/`](scripts/), work from any directory, support `-h`/`--help`, and only call `podman` and `systemctl --user`. Shared names and ports are in `scripts/common.sh`. More detail: [`scripts/README.md`](scripts/README.md).
 
-| Script             | Does |
-| ------------------ | ---- |
-| `install.sh`       | Checks rootless Podman and the systemd user session, builds the prod images, renders `deploy/quadlet/*` into `~/.config/containers/systemd/`, runs `daemon-reload`, starts the pod, migrates and seeds. |
-| `build.sh`         | Builds the images (`api`, `worker`, `frontend`, or `dev`) without restarting anything. |
-| `start.sh`         | Starts the prod pod and prints the URLs. |
-| `stop.sh`          | Stops the prod pod. |
-| `restart.sh`       | `stop.sh` then `start.sh`; `restart.sh api` restarts one service. |
-| `uninstall.sh`     | Stops prod and dev and removes their services, containers, pods, built images, unused base images and generated env files. Volumes and Quadlet units are kept unless `--purge` / `--remove-quadlets` is passed. Exits non-zero if anything is left. |
-| `dev.sh`           | Renders `.quadlet/*`, rebuilds the dev image and restarts the dev pod. |
-| `rebuild.sh`       | Rebuilds images and restarts their services. |
-| `update.sh`        | Pulls, re-renders units, rebuilds, migrates and restarts. |
-| `status.sh`, `healthcheck.sh`, `logs.sh` | Health checks and logs. |
-| `db.sh`, `backup.sh`, `restore.sh` | Migrations, seeds, database dump and restore. |
+| Script                                   | Does                                                                                                                                                                                                                                                |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `install.sh`                             | Checks rootless Podman and the systemd user session, builds the prod images, renders `deploy/quadlet/*` into `~/.config/containers/systemd/`, runs `daemon-reload`, starts the pod, migrates and seeds.                                             |
+| `build.sh`                               | Builds the images (`api`, `worker`, `frontend`, or `dev`) without restarting anything.                                                                                                                                                              |
+| `start.sh`                               | Starts the prod pod and prints the URLs.                                                                                                                                                                                                            |
+| `stop.sh`                                | Stops the prod pod.                                                                                                                                                                                                                                 |
+| `restart.sh`                             | `stop.sh` then `start.sh`; `restart.sh api` restarts one service.                                                                                                                                                                                   |
+| `uninstall.sh`                           | Stops prod and dev and removes their services, containers, pods, built images, unused base images and generated env files. Volumes and Quadlet units are kept unless `--purge` / `--remove-quadlets` is passed. Exits non-zero if anything is left. |
+| `dev.sh`                                 | Renders `.quadlet/*`, rebuilds the dev image and restarts the dev pod.                                                                                                                                                                              |
+| `rebuild.sh`                             | Rebuilds images and restarts their services.                                                                                                                                                                                                        |
+| `update.sh`                              | Pulls, re-renders units, rebuilds, migrates and restarts.                                                                                                                                                                                           |
+| `status.sh`, `healthcheck.sh`, `logs.sh` | Health checks and logs.                                                                                                                                                                                                                             |
+| `db.sh`, `backup.sh`, `restore.sh`       | Migrations, seeds, database dump and restore.                                                                                                                                                                                                       |
 
 [↑ Back to TOC](#table-of-contents)
 
