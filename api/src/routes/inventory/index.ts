@@ -10,10 +10,39 @@ import {
   requireCustomCategoryForHousehold,
   validateCategoryReplacementInput,
 } from "../_shared/categoryHelpers";
-import { addUTCDays, parseISODate } from "../_shared/dates";
+import { addUTCDays, assertDateInRange, optionalISODate } from "../_shared/dates";
+import {
+  DECIMAL_10_2_MAX,
+  decimalFieldsError,
+  rejectEmptyPatch,
+  rejectNulBytes,
+  slugSchema,
+  existingSlugSchema,
+  slugPatchError,
+  trimNameFields,
+} from "../_shared/validation";
 import { DEFAULT_LIST_LIMIT, markTruncated, mysqlAffectedRows } from "../../lib/listLimits";
 
+/** DATE columns come back as Date or "YYYY-MM-DD" depending on the driver mode. */
+function storedDate(value: Date | string | null | undefined): Date | null {
+  if (value == null) return null;
+  return value instanceof Date ? value : new Date(`${String(value).slice(0, 10)}T00:00:00.000Z`);
+}
+
+/** Compared by UTC calendar day: a lot may expire on the day it was acquired. */
+export function lotDateOrderError(
+  acquiredAt: Date | null | undefined,
+  expiresAt: Date | null | undefined
+): string | null {
+  if (!acquiredAt || !expiresAt) return null;
+  const acquiredDay = acquiredAt.toISOString().slice(0, 10);
+  const expiresDay = expiresAt.toISOString().slice(0, 10);
+  return expiresDay < acquiredDay ? "expiresAt must not be before acquiredAt" : null;
+}
+
 export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["inventory"] })
+  .onTransform(trimNameFields)
+  .onBeforeHandle(rejectNulBytes)
 
   .get(
     "/categories",
@@ -82,8 +111,8 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
     {
       body: t.Object({
         name: t.String({ minLength: 1, maxLength: 255 }),
-        slug: t.String({ minLength: 1, maxLength: 100 }),
-        sortOrder: t.Optional(t.Number({ minimum: -10000, maximum: 10000 })),
+        slug: slugSchema(),
+        sortOrder: t.Optional(t.Integer({ minimum: -10000, maximum: 10000 })),
       }),
       detail: { summary: "Create custom inventory category" },
     }
@@ -94,12 +123,19 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
     async ({ request, set, params, body }) => {
       const claims = await requireHouseholdScope(request, set, params.householdId);
       if (!claims) return { error: "Forbidden" };
+      const empty = rejectEmptyPatch(body, set);
+      if (empty) return empty;
 
       const cat = await db.query.inventoryCategories.findFirst({
         where: eq(inventoryCategories.id, params.categoryId),
       });
       if (!requireCustomCategoryForHousehold(cat, params.householdId, set)) {
         return { error: "Custom category not found" };
+      }
+      const slugError = slugPatchError(body.slug, cat?.slug);
+      if (slugError) {
+        set.status = 400;
+        return { error: slugError };
       }
 
       await db
@@ -114,8 +150,8 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
       body: t.Partial(
         t.Object({
           name: t.String({ minLength: 1, maxLength: 255 }),
-          slug: t.String({ minLength: 1, maxLength: 100 }),
-          sortOrder: t.Number({ minimum: -10000, maximum: 10000 }),
+          slug: existingSlugSchema(),
+          sortOrder: t.Integer({ minimum: -10000, maximum: 10000 }),
         })
       ),
       detail: { summary: "Update custom inventory category" },
@@ -253,6 +289,15 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
       const claims = await requireHouseholdScope(request, set, params.householdId);
       if (!claims) return { error: "Forbidden" };
 
+      const decimalError = decimalFieldsError({
+        targetQty: [body.targetQty, 10, 2],
+        lowStockThreshold: [body.lowStockThreshold, 10, 2],
+      });
+      if (decimalError) {
+        set.status = 400;
+        return { error: decimalError };
+      }
+
       if (body.categoryId) {
         const category = await db.query.inventoryCategories.findFirst({
           where: eq(inventoryCategories.id, body.categoryId),
@@ -287,9 +332,9 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
         description: t.Optional(t.String({ maxLength: 10000 })),
         unit: t.Optional(t.String({ maxLength: 50 })),
         location: t.Optional(t.String({ maxLength: 255 })),
-        targetQty: t.Optional(t.Number({ minimum: 0, maximum: 1000000000 })),
-        lowStockThreshold: t.Optional(t.Number({ minimum: 0, maximum: 1000000000 })),
-        defaultReplaceDays: t.Optional(t.Number({ minimum: 1, maximum: 36500 })),
+        targetQty: t.Optional(t.Number({ minimum: 0, maximum: DECIMAL_10_2_MAX })),
+        lowStockThreshold: t.Optional(t.Number({ minimum: 0, maximum: DECIMAL_10_2_MAX })),
+        defaultReplaceDays: t.Optional(t.Integer({ minimum: 1, maximum: 36500 })),
         isTrackedByExpiry: t.Optional(t.Boolean()),
         notes: t.Optional(t.String({ maxLength: 10000 })),
       }),
@@ -302,6 +347,29 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
     async ({ request, set, params, body }) => {
       const claims = await requireHouseholdScope(request, set, params.householdId);
       if (!claims) return { error: "Forbidden" };
+      const empty = rejectEmptyPatch(body, set);
+      if (empty) return empty;
+
+      const decimalError = decimalFieldsError({
+        targetQty: [body.targetQty, 10, 2],
+        lowStockThreshold: [body.lowStockThreshold, 10, 2],
+      });
+      if (decimalError) {
+        set.status = 400;
+        return { error: decimalError };
+      }
+
+      const existing = await db.query.inventoryItems.findFirst({
+        where: and(
+          eq(inventoryItems.id, params.itemId),
+          eq(inventoryItems.householdId, params.householdId),
+          isNull(inventoryItems.archivedAtUTC)
+        ),
+      });
+      if (!existing) {
+        set.status = 404;
+        return { error: "Item not found" };
+      }
 
       if (body.categoryId) {
         const category = await db.query.inventoryCategories.findFirst({
@@ -350,9 +418,9 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
           description: t.String({ maxLength: 10000 }),
           unit: t.String({ maxLength: 50 }),
           location: t.String({ maxLength: 255 }),
-          targetQty: t.Number({ minimum: 0, maximum: 1000000000 }),
-          lowStockThreshold: t.Number({ minimum: 0, maximum: 1000000000 }),
-          defaultReplaceDays: t.Number({ minimum: 1, maximum: 36500 }),
+          targetQty: t.Number({ minimum: 0, maximum: DECIMAL_10_2_MAX }),
+          lowStockThreshold: t.Number({ minimum: 0, maximum: DECIMAL_10_2_MAX }),
+          defaultReplaceDays: t.Integer({ minimum: 1, maximum: 36500 }),
           isTrackedByExpiry: t.Boolean(),
           notes: t.String({ maxLength: 10000 }),
         })
@@ -408,15 +476,28 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
       const claims = await requireHouseholdScope(request, set, params.householdId);
       if (!claims) return { error: "Forbidden" };
 
-      // Validate date strings before any DB work
+      // Validate input before any DB work. "" is an invalid date, not "no date".
       let acquiredAt: Date | undefined;
       let expiresAt: Date | undefined;
+      let nextReplaceAt: Date | undefined;
       try {
-        if (body.acquiredAt) acquiredAt = parseISODate(body.acquiredAt, "acquiredAt");
-        if (body.expiresAt) expiresAt = parseISODate(body.expiresAt, "expiresAt");
+        acquiredAt = optionalISODate(body.acquiredAt, "acquiredAt");
+        expiresAt = optionalISODate(body.expiresAt, "expiresAt");
+        if (body.replaceDays && acquiredAt) {
+          nextReplaceAt = assertDateInRange(
+            addUTCDays(acquiredAt, body.replaceDays),
+            "acquiredAt + replaceDays"
+          );
+        }
       } catch (err: any) {
         set.status = 400;
         return { error: err.message };
+      }
+      const orderError = lotDateOrderError(acquiredAt, expiresAt);
+      const decimalError = decimalFieldsError({ qty: [body.qty, 10, 2] });
+      if (orderError || decimalError) {
+        set.status = 400;
+        return { error: orderError ?? decimalError };
       }
 
       const item = await db.query.inventoryItems.findFirst({
@@ -432,11 +513,6 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
       }
 
       const id = randomUUID();
-      const replaceDays = body.replaceDays ?? undefined;
-      const nextReplaceAt =
-        replaceDays && acquiredAt
-          ? new Date(acquiredAt.getTime() + replaceDays * 86400000)
-          : undefined;
       await db.insert(inventoryLots).values({
         id,
         itemId: params.itemId,
@@ -453,10 +529,11 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
     },
     {
       body: t.Object({
-        qty: t.Number({ minimum: 0, maximum: 1000000000 }),
+        // A new lot must hold something; qty 0 is only reachable by PATCH (used up).
+        qty: t.Number({ exclusiveMinimum: 0, maximum: DECIMAL_10_2_MAX }),
         acquiredAt: t.Optional(t.String({ maxLength: 64 })),
         expiresAt: t.Optional(t.String({ maxLength: 64 })),
-        replaceDays: t.Optional(t.Number({ minimum: 1, maximum: 36500 })),
+        replaceDays: t.Optional(t.Integer({ minimum: 1, maximum: 36500 })),
         batchRef: t.Optional(t.String({ maxLength: 255 })),
         notes: t.Optional(t.String({ maxLength: 10000 })),
       }),
@@ -470,7 +547,7 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
       const claims = await requireHouseholdScope(request, set, params.householdId);
       if (!claims) return { error: "Forbidden" };
 
-      await db
+      const result = await db
         .update(inventoryLots)
         .set({ archivedAtUTC: new Date() })
         .where(
@@ -481,6 +558,10 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
             isNull(inventoryLots.archivedAtUTC)
           )
         );
+      if (mysqlAffectedRows(result) === 0) {
+        set.status = 404;
+        return { error: "Lot not found" };
+      }
       return { archived: true };
     },
     { detail: { summary: "Archive (consume/dispose) a lot" } }
@@ -491,26 +572,74 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
     async ({ request, set, params, body }) => {
       const claims = await requireHouseholdScope(request, set, params.householdId);
       if (!claims) return { error: "Forbidden" };
+      const empty = rejectEmptyPatch(body, set);
+      if (empty) return empty;
 
-      // Validate date strings before any DB work
+      // Validate input before any DB work. "" is an invalid date, not "clear".
       let acquiredAt: Date | undefined;
       let expiresAt: Date | undefined;
       let parsedNextReplaceAt: Date | undefined;
       try {
-        if (body.acquiredAt) acquiredAt = parseISODate(body.acquiredAt, "acquiredAt");
-        if (body.expiresAt) expiresAt = parseISODate(body.expiresAt, "expiresAt");
-        if (body.nextReplaceAt)
-          parsedNextReplaceAt = parseISODate(body.nextReplaceAt, "nextReplaceAt");
+        acquiredAt = optionalISODate(body.acquiredAt, "acquiredAt");
+        expiresAt = optionalISODate(body.expiresAt, "expiresAt");
+        parsedNextReplaceAt = optionalISODate(body.nextReplaceAt, "nextReplaceAt");
       } catch (err: any) {
         set.status = 400;
         return { error: err.message };
       }
+      const decimalError = decimalFieldsError({ qty: [body.qty, 10, 2] });
+      if (decimalError) {
+        set.status = 400;
+        return { error: decimalError };
+      }
 
-      const replaceDays = body.replaceDays ?? undefined;
-      const nextReplaceAt =
-        replaceDays && acquiredAt
-          ? new Date(acquiredAt.getTime() + replaceDays * 86400000)
-          : parsedNextReplaceAt;
+      const lotWhere = and(
+        eq(inventoryLots.id, params.lotId),
+        eq(inventoryLots.itemId, params.itemId),
+        eq(inventoryLots.householdId, params.householdId),
+        isNull(inventoryLots.archivedAtUTC)
+      );
+      const existing = await db.query.inventoryLots.findFirst({ where: lotWhere });
+      if (!existing) {
+        set.status = 404;
+        return { error: "Lot not found" };
+      }
+
+      // Compare with the stored value when only one of the two dates changes.
+      // Only when a date actually changes: the edit form resends both, and a
+      // lot saved out of order before this check must still take a qty edit.
+      const effectiveAcquiredAt = acquiredAt ?? storedDate(existing.acquiredAt);
+      const day = (d: Date | null) => d?.toISOString().slice(0, 10) ?? null;
+      const datesChanged =
+        (acquiredAt !== undefined && day(acquiredAt) !== day(storedDate(existing.acquiredAt))) ||
+        (expiresAt !== undefined && day(expiresAt) !== day(storedDate(existing.expiresAt)));
+      const orderError = datesChanged
+        ? lotDateOrderError(effectiveAcquiredAt, expiresAt ?? storedDate(existing.expiresAt))
+        : null;
+      if (orderError) {
+        set.status = 400;
+        return { error: orderError };
+      }
+
+      // Recompute the replacement date when its inputs change; otherwise keep
+      // an explicit nextReplaceAt from the body (or leave the stored one).
+      let nextReplaceAt = parsedNextReplaceAt;
+      const effectiveReplaceDays = body.replaceDays ?? existing.replaceDays;
+      if (
+        (body.replaceDays !== undefined || acquiredAt !== undefined) &&
+        effectiveReplaceDays &&
+        effectiveAcquiredAt
+      ) {
+        try {
+          nextReplaceAt = assertDateInRange(
+            addUTCDays(effectiveAcquiredAt, effectiveReplaceDays),
+            "acquiredAt + replaceDays"
+          );
+        } catch (err: any) {
+          set.status = 400;
+          return { error: err.message };
+        }
+      }
 
       await db
         .update(inventoryLots)
@@ -518,36 +647,23 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
           qty: body.qty != null ? String(body.qty) : undefined,
           acquiredAt,
           expiresAt,
-          replaceDays,
+          replaceDays: body.replaceDays,
           nextReplaceAt,
           batchRef: body.batchRef,
           notes: body.notes,
         })
-        .where(
-          and(
-            eq(inventoryLots.id, params.lotId),
-            eq(inventoryLots.itemId, params.itemId),
-            eq(inventoryLots.householdId, params.householdId),
-            isNull(inventoryLots.archivedAtUTC)
-          )
-        );
+        .where(lotWhere);
 
-      return db.query.inventoryLots.findFirst({
-        where: and(
-          eq(inventoryLots.id, params.lotId),
-          eq(inventoryLots.itemId, params.itemId),
-          eq(inventoryLots.householdId, params.householdId),
-          isNull(inventoryLots.archivedAtUTC)
-        ),
-      });
+      return db.query.inventoryLots.findFirst({ where: lotWhere });
     },
     {
       body: t.Partial(
         t.Object({
-          qty: t.Number({ minimum: 0, maximum: 1000000000 }),
+          // 0 is allowed here: a lot that has been used up but not yet archived.
+          qty: t.Number({ minimum: 0, maximum: DECIMAL_10_2_MAX }),
           acquiredAt: t.String({ maxLength: 64 }),
           expiresAt: t.String({ maxLength: 64 }),
-          replaceDays: t.Number({ minimum: 1, maximum: 36500 }),
+          replaceDays: t.Integer({ minimum: 1, maximum: 36500 }),
           nextReplaceAt: t.String({ maxLength: 64 }),
           batchRef: t.String({ maxLength: 255 }),
           notes: t.String({ maxLength: 10000 }),
@@ -557,7 +673,7 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
     }
   )
 
-  // Expiry summary — lots expiring within N days
+  // Expiry summary — lots expiring within N days (lots of archived items left out)
   .get(
     "/:householdId/expiring",
     async ({ request, set, params, query }) => {
@@ -569,15 +685,21 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
       // Date only (UTC midnight): with the time of day, a lot expiring today
       // compared as '2026-12-04' < '2026-12-04 15:00' and was left out.
       const today = new Date(new Date().toISOString().slice(0, 10));
-      const lots = await db.query.inventoryLots.findMany({
-        where: and(
-          eq(inventoryLots.householdId, params.householdId),
-          isNull(inventoryLots.archivedAtUTC),
-          lte(inventoryLots.expiresAt, cutoff),
-          gte(inventoryLots.expiresAt, today)
-        ),
-        limit: DEFAULT_LIST_LIMIT,
-      });
+      const rows = await db
+        .select({ lot: inventoryLots })
+        .from(inventoryLots)
+        .innerJoin(inventoryItems, eq(inventoryLots.itemId, inventoryItems.id))
+        .where(
+          and(
+            eq(inventoryLots.householdId, params.householdId),
+            isNull(inventoryLots.archivedAtUTC),
+            isNull(inventoryItems.archivedAtUTC),
+            lte(inventoryLots.expiresAt, cutoff),
+            gte(inventoryLots.expiresAt, today)
+          )
+        )
+        .limit(DEFAULT_LIST_LIMIT);
+      const lots = rows.map((r) => r.lot);
       markTruncated(set, lots.length);
       return lots;
     },

@@ -5,6 +5,8 @@ import type { InventoryLot, LotForm } from "./types";
 import { asNumberOrUndef, lotToForm } from "./utils";
 
 export const LOT_QTY_INVALID = "Lot quantity must be 0 or greater.";
+// A new lot must hold something; 0 is only for marking an existing lot used up.
+export const LOT_QTY_CREATE_INVALID = "A new lot's quantity must be greater than 0.";
 
 export function useInventoryLotActions({
   householdId,
@@ -45,8 +47,8 @@ export function useInventoryLotActions({
     setMessage(null);
     try {
       const qty = asNumberOrUndef(lotCreateForm.qty);
-      if (qty == null || qty < 0) {
-        setError(LOT_QTY_INVALID);
+      if (qty == null || qty <= 0) {
+        setError(LOT_QTY_CREATE_INVALID);
         return;
       }
       await apiFetch(`/inventory/${householdId}/items/${selectedItemId}/lots`, {

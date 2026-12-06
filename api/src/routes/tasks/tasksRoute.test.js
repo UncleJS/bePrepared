@@ -188,4 +188,62 @@ describe("tasksRoute critical CRUD", () => {
     expect(body.error).toBe("Task has incomplete dependencies");
     expect(Array.isArray(body.unresolvedDependencies)).toBe(true);
   });
+  it("rejects completedAtUTC with a status other than completed", async () => {
+    state.dependencies = [];
+    const res = await app.handle(
+      new Request("http://localhost/tasks/household-1/progress", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          taskId: "11111111-1111-1111-1111-111111111111",
+          status: "pending",
+          completedAtUTC: "2026-03-01T10:00:00Z",
+        }),
+      })
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toBe('completedAtUTC is only allowed when status is "completed"');
+  });
+
+  it("rejects an impossible or empty completedAtUTC", async () => {
+    for (const completedAtUTC of ["2026-02-30T10:00:00Z", "2026-03-01T24:00:00Z", ""]) {
+      const res = await app.handle(
+        new Request("http://localhost/tasks/household-1/progress", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            taskId: "11111111-1111-1111-1111-111111111111",
+            status: "completed",
+            completedAtUTC,
+          }),
+        })
+      );
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it("returns 400 for an empty task PATCH", async () => {
+    const res = await app.handle(
+      new Request("http://localhost/tasks/by-id/11111111-1111-1111-1111-111111111111", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      })
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toBe("No fields to update");
+  });
+
+  it("rejects a decimal sortOrder", async () => {
+    const res = await app.handle(
+      new Request("http://localhost/tasks/by-id/11111111-1111-1111-1111-111111111111", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sortOrder: 1.5 }),
+      })
+    );
+    expect(res.status).toBe(422);
+  });
 });

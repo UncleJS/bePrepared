@@ -1,5 +1,6 @@
 import { getStoredToken } from "@/contexts/AuthContext";
 import { API_BASE } from "@/lib/apiBase";
+import { parsePlainDate, todayPlainDate, type PlainDate } from "@/lib/calendarDate";
 
 const ACTIVE_HOUSEHOLD_COOKIE = "bp_active_household_id";
 const ACTIVE_HOUSEHOLD_EVENT = "bp:active-household-changed";
@@ -86,15 +87,31 @@ export function fmtTs(iso: string | null | undefined): string {
   );
 }
 
-/** Format a date string (YYYY-MM-DD) for display */
+/**
+ * Format a calendar date for display as YYYY-MM-DD.
+ *
+ * Takes the date part as-is, without time-zone conversion. That is right for
+ * DATE columns (expiresAt, acquiredAt, nextDueAt) and for alert dueAtUTC,
+ * which the worker stores as the calendar date at 00:00Z: converting either
+ * to local time would show the day before to anyone west of UTC. Use fmtTs
+ * for real points in time.
+ */
 export function fmtDate(date: string | null | undefined): string {
   if (!date) return "—";
   return date.slice(0, 10);
 }
 
-/** Days until a date (negative = overdue) */
+/**
+ * Whole calendar days from the viewer's local today until a calendar date
+ * (0 = today, negative = overdue). Compares calendar dates, not instants, so
+ * the result is the same in every time zone; the old instant-based maths said
+ * "1 day left" on the expiry day itself east of UTC.
+ */
 export function daysUntil(dateStr: string | null | undefined): number | null {
   if (!dateStr) return null;
-  const diff = new Date(dateStr).getTime() - Date.now();
-  return Math.ceil(diff / 86400000);
+  const target = parsePlainDate(dateStr.slice(0, 10));
+  if (!target) return null;
+  const today = todayPlainDate(new Date(Date.now()));
+  const utcDay = (d: PlainDate) => Date.UTC(d.year, d.month - 1, d.day);
+  return Math.round((utcDay(target) - utcDay(today)) / 86_400_000);
 }

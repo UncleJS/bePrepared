@@ -1,11 +1,41 @@
 import { Elysia, t } from "elysia";
 import { db } from "../../db/client";
-import { tasks, taskDependencies, taskProgress } from "../../db/schema";
+import { tasks, taskDependencies, taskProgress, users } from "../../db/schema";
 import { eq, isNull, and, inArray } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { requireAdmin, requireAuth, requireHouseholdScope } from "../../lib/routeAuth";
-import { parseISODate } from "../_shared/dates";
+import { optionalISODate } from "../_shared/dates";
+import { rejectEmptyPatch, rejectNulBytes, trimNameFields } from "../_shared/validation";
 import { DEFAULT_LIST_LIMIT, markTruncated } from "../../lib/listLimits";
+
+type ProgressStatus = "pending" | "in_progress" | "completed" | "overdue";
+
+/**
+ * completedAtUTC belongs to status "completed" only. Sending it with any other
+ * resulting status is a 400; moving a row away from "completed" clears it.
+ */
+export function completionConflictError(
+  nextStatus: ProgressStatus,
+  completedAt: Date | undefined
+): string | null {
+  if (completedAt && nextStatus !== "completed") {
+    return 'completedAtUTC is only allowed when status is "completed"';
+  }
+  return null;
+}
+
+/** completedBy must be the id of a user in the same household. */
+async function completedByError(
+  householdId: string,
+  completedBy: string | undefined
+): Promise<string | null> {
+  if (completedBy === undefined) return null;
+  const user = await db.query.users.findFirst({
+    where: and(eq(users.id, completedBy), eq(users.householdId, householdId)),
+    columns: { id: true },
+  });
+  return user ? null : "completedBy must be a user in this household";
+}
 
 async function unresolvedTaskDependencies(householdId: string, taskId: string) {
   const dependencies = await db.query.taskDependencies.findMany({
@@ -39,6 +69,8 @@ async function unresolvedTaskDependencies(householdId: string, taskId: string) {
 }
 
 export const tasksRoute = new Elysia({ prefix: "/tasks", tags: ["tasks"] })
+  .onTransform(trimNameFields)
+  .onBeforeHandle(rejectNulBytes)
 
   .get(
     "/",
@@ -241,8 +273,8 @@ export const tasksRoute = new Elysia({ prefix: "/tasks", tags: ["tasks"] })
           t.Union([t.Literal("both"), t.Literal("shelter_in_place"), t.Literal("evacuation")])
         ),
         isRecurring: t.Optional(t.Boolean()),
-        recurDays: t.Optional(t.Number({ minimum: 1, maximum: 3650 })),
-        sortOrder: t.Optional(t.Number({ minimum: -10000, maximum: 10000 })),
+        recurDays: t.Optional(t.Integer({ minimum: 1, maximum: 3650 })),
+        sortOrder: t.Optional(t.Integer({ minimum: -10000, maximum: 10000 })),
         evidencePrompt: t.Optional(t.String({ maxLength: 500 })),
       }),
       detail: { summary: "Create a task" },
@@ -254,6 +286,8 @@ export const tasksRoute = new Elysia({ prefix: "/tasks", tags: ["tasks"] })
     async ({ request, set, params, body }) => {
       const claims = requireAdmin(request, set);
       if (!claims) return { error: "Admin access required" };
+      const empty = rejectEmptyPatch(body, set);
+      if (empty) return empty;
 
       const row = await db.transaction(async (tx) => {
         const existing = await tx.query.tasks.findFirst({
@@ -315,8 +349,8 @@ export const tasksRoute = new Elysia({ prefix: "/tasks", tags: ["tasks"] })
             t.Literal("evacuation"),
           ]),
           isRecurring: t.Boolean(),
-          recurDays: t.Number({ minimum: 1, maximum: 3650 }),
-          sortOrder: t.Number({ minimum: -10000, maximum: 10000 }),
+          recurDays: t.Integer({ minimum: 1, maximum: 3650 }),
+          sortOrder: t.Integer({ minimum: -10000, maximum: 10000 }),
           evidencePrompt: t.String({ maxLength: 500 }),
         })
       ),
@@ -351,12 +385,12 @@ export const tasksRoute = new Elysia({ prefix: "/tasks", tags: ["tasks"] })
       if (!claims) return { error: "Forbidden" };
 
       // Validate date strings before any DB work
+      // Both are TIMESTAMP columns; "" is an invalid date, not "clear".
       let parsedCompletedAt: Date | undefined;
       let parsedNextDueAt: Date | undefined;
       try {
-        if (body.completedAtUTC)
-          parsedCompletedAt = parseISODate(body.completedAtUTC, "completedAtUTC");
-        if (body.nextDueAtUTC) parsedNextDueAt = parseISODate(body.nextDueAtUTC, "nextDueAtUTC");
+        parsedCompletedAt = optionalISODate(body.completedAtUTC, "completedAtUTC", "timestamp");
+        parsedNextDueAt = optionalISODate(body.nextDueAtUTC, "nextDueAtUTC", "timestamp");
       } catch (err: any) {
         set.status = 400;
         return { error: err.message };
@@ -370,6 +404,12 @@ export const tasksRoute = new Elysia({ prefix: "/tasks", tags: ["tasks"] })
         return { error: "Task not found" };
       }
 
+      const userError = await completedByError(params.householdId, body.completedBy);
+      if (userError) {
+        set.status = 400;
+        return { error: userError };
+      }
+
       const existing = await db.query.taskProgress.findFirst({
         where: and(
           eq(taskProgress.householdId, params.householdId),
@@ -380,6 +420,11 @@ export const tasksRoute = new Elysia({ prefix: "/tasks", tags: ["tasks"] })
 
       if (existing) {
         const nextStatus = body.status ?? existing.status;
+        const conflict = completionConflictError(nextStatus, parsedCompletedAt);
+        if (conflict) {
+          set.status = 400;
+          return { error: conflict };
+        }
         if (nextStatus === "completed") {
           const unresolved = await unresolvedTaskDependencies(params.householdId, body.taskId);
           if (unresolved.length > 0) {
@@ -424,6 +469,12 @@ export const tasksRoute = new Elysia({ prefix: "/tasks", tags: ["tasks"] })
         });
       }
 
+      const conflict = completionConflictError(body.status ?? "pending", parsedCompletedAt);
+      if (conflict) {
+        set.status = 400;
+        return { error: conflict };
+      }
+
       if (body.status === "completed") {
         const unresolved = await unresolvedTaskDependencies(params.householdId, body.taskId);
         if (unresolved.length > 0) {
@@ -441,7 +492,7 @@ export const tasksRoute = new Elysia({ prefix: "/tasks", tags: ["tasks"] })
         householdId: params.householdId,
         taskId: body.taskId,
         status: body.status,
-        completedAtUTC: parsedCompletedAt,
+        completedAtUTC: body.status === "completed" ? (parsedCompletedAt ?? new Date()) : undefined,
         nextDueAtUTC: parsedNextDueAt,
         evidenceNote: body.evidenceNote,
         completedBy: body.completedBy,
@@ -473,14 +524,16 @@ export const tasksRoute = new Elysia({ prefix: "/tasks", tags: ["tasks"] })
     async ({ request, set, params, body }) => {
       const claims = await requireHouseholdScope(request, set, params.householdId);
       if (!claims) return { error: "Forbidden" };
+      const empty = rejectEmptyPatch(body, set);
+      if (empty) return empty;
 
       // Validate date strings before any DB work
+      // Both are TIMESTAMP columns; "" is an invalid date, not "clear".
       let parsedCompletedAt: Date | undefined;
       let parsedNextDueAt: Date | undefined;
       try {
-        if (body.completedAtUTC)
-          parsedCompletedAt = parseISODate(body.completedAtUTC, "completedAtUTC");
-        if (body.nextDueAtUTC) parsedNextDueAt = parseISODate(body.nextDueAtUTC, "nextDueAtUTC");
+        parsedCompletedAt = optionalISODate(body.completedAtUTC, "completedAtUTC", "timestamp");
+        parsedNextDueAt = optionalISODate(body.nextDueAtUTC, "nextDueAtUTC", "timestamp");
       } catch (err: any) {
         set.status = 400;
         return { error: err.message };
@@ -499,6 +552,16 @@ export const tasksRoute = new Elysia({ prefix: "/tasks", tags: ["tasks"] })
       }
 
       const nextStatus = body.status ?? existing.status;
+      const conflict = completionConflictError(nextStatus, parsedCompletedAt);
+      if (conflict) {
+        set.status = 400;
+        return { error: conflict };
+      }
+      const userError = await completedByError(params.householdId, body.completedBy);
+      if (userError) {
+        set.status = 400;
+        return { error: userError };
+      }
       if (nextStatus === "completed") {
         const unresolved = await unresolvedTaskDependencies(params.householdId, existing.taskId);
         if (unresolved.length > 0) {
@@ -510,15 +573,19 @@ export const tasksRoute = new Elysia({ prefix: "/tasks", tags: ["tasks"] })
         }
       }
 
-      const now = new Date();
+      // Leaving "completed" clears completedAtUTC; entering it stamps now unless given.
+      let completedAtUTC: Date | null | undefined;
+      if (nextStatus !== "completed") completedAtUTC = null;
+      else if (parsedCompletedAt) completedAtUTC = parsedCompletedAt;
+      else if (existing.status !== "completed" || !existing.completedAtUTC) {
+        completedAtUTC = new Date();
+      }
+
       await db
         .update(taskProgress)
         .set({
           status: body.status,
-          completedAtUTC:
-            body.status === "completed" && !parsedCompletedAt
-              ? now
-              : (parsedCompletedAt ?? undefined),
+          completedAtUTC,
           nextDueAtUTC: parsedNextDueAt,
           evidenceNote: body.evidenceNote,
           completedBy: body.completedBy,

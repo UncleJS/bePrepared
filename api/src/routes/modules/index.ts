@@ -4,16 +4,27 @@ import { modules, sections, guidanceDocs } from "../../db/schema";
 import { eq, isNull, and, inArray } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { requireAdmin, requireAuth } from "../../lib/routeAuth";
+import { mysqlAffectedRows } from "../../lib/listLimits";
+import {
+  rejectEmptyPatch,
+  rejectNulBytes,
+  slugSchema,
+  existingSlugSchema,
+  slugPatchError,
+  trimNameFields,
+} from "../_shared/validation";
 
 // ---------------------------------------------------------------------------
 // Shared reorder body shape
 // ---------------------------------------------------------------------------
 const ReorderItem = t.Object({
   id: t.String(),
-  sortOrder: t.Number({ minimum: 0, maximum: 100000 }),
+  sortOrder: t.Integer({ minimum: 0, maximum: 100000 }),
 });
 
 export const modulesRoute = new Elysia({ prefix: "/modules", tags: ["modules"] })
+  .onTransform(trimNameFields)
+  .onBeforeHandle(rejectNulBytes)
 
   // =========================================================================
   // READ
@@ -133,12 +144,12 @@ export const modulesRoute = new Elysia({ prefix: "/modules", tags: ["modules"] }
     },
     {
       body: t.Object({
-        slug: t.String({ minLength: 1, maxLength: 100 }),
+        slug: slugSchema(),
         title: t.String({ minLength: 1, maxLength: 255 }),
         categoryId: t.String({ minLength: 1, maxLength: 36 }),
         description: t.Optional(t.String({ maxLength: 10000 })),
         iconName: t.Optional(t.String({ maxLength: 100 })),
-        sortOrder: t.Optional(t.Number({ minimum: 0, maximum: 100000 })),
+        sortOrder: t.Optional(t.Integer({ minimum: 0, maximum: 100000 })),
       }),
       detail: { summary: "Create a module" },
     }
@@ -149,6 +160,19 @@ export const modulesRoute = new Elysia({ prefix: "/modules", tags: ["modules"] }
     async ({ request, set, params, body }) => {
       const claims = requireAdmin(request, set);
       if (!claims) return { error: "Admin access required" };
+      const empty = rejectEmptyPatch(body, set);
+      if (empty) return empty;
+
+      if (body.slug !== undefined) {
+        const current = await db.query.modules.findFirst({
+          where: and(eq(modules.id, params.moduleId), isNull(modules.archivedAtUTC)),
+        });
+        const slugError = slugPatchError(body.slug, current?.slug);
+        if (current && slugError) {
+          set.status = 400;
+          return { error: slugError };
+        }
+      }
 
       const updates: Partial<typeof modules.$inferInsert> = {};
       if (body.slug !== undefined) updates.slug = body.slug;
@@ -174,11 +198,11 @@ export const modulesRoute = new Elysia({ prefix: "/modules", tags: ["modules"] }
     {
       body: t.Partial(
         t.Object({
-          slug: t.String({ minLength: 1, maxLength: 100 }),
+          slug: existingSlugSchema(),
           title: t.String({ minLength: 1, maxLength: 255 }),
           description: t.String({ maxLength: 10000 }),
           iconName: t.String({ maxLength: 100 }),
-          sortOrder: t.Number({ minimum: 0, maximum: 100000 }),
+          sortOrder: t.Integer({ minimum: 0, maximum: 100000 }),
           categoryId: t.String({ minLength: 1, maxLength: 36 }),
         })
       ),
@@ -191,6 +215,14 @@ export const modulesRoute = new Elysia({ prefix: "/modules", tags: ["modules"] }
     async ({ request, set, params }) => {
       const claims = requireAdmin(request, set);
       if (!claims) return { error: "Admin access required" };
+
+      const existing = await db.query.modules.findFirst({
+        where: and(eq(modules.id, params.moduleId), isNull(modules.archivedAtUTC)),
+      });
+      if (!existing) {
+        set.status = 404;
+        return { error: "Module not found" };
+      }
 
       const now = new Date();
 
@@ -259,9 +291,9 @@ export const modulesRoute = new Elysia({ prefix: "/modules", tags: ["modules"] }
     },
     {
       body: t.Object({
-        slug: t.String({ minLength: 1, maxLength: 100 }),
+        slug: slugSchema(),
         title: t.String({ minLength: 1, maxLength: 255 }),
-        sortOrder: t.Optional(t.Number({ minimum: 0, maximum: 100000 })),
+        sortOrder: t.Optional(t.Integer({ minimum: 0, maximum: 100000 })),
       }),
       detail: { summary: "Create a section within a module" },
     }
@@ -272,21 +304,40 @@ export const modulesRoute = new Elysia({ prefix: "/modules", tags: ["modules"] }
     async ({ request, set, params, body }) => {
       const claims = requireAdmin(request, set);
       if (!claims) return { error: "Admin access required" };
+      const empty = rejectEmptyPatch(body, set);
+      if (empty) return empty;
+
+      const sectionWhere = and(
+        eq(sections.id, params.sectionId),
+        eq(sections.moduleId, params.moduleId),
+        isNull(sections.archivedAtUTC)
+      );
+      const existing = await db.query.sections.findFirst({ where: sectionWhere });
+      if (!existing) {
+        set.status = 404;
+        return { error: "Section not found" };
+      }
+
+      const slugError = slugPatchError(body.slug, existing.slug);
+      if (slugError) {
+        set.status = 400;
+        return { error: slugError };
+      }
 
       const updates: Partial<typeof sections.$inferInsert> = {};
       if (body.slug !== undefined) updates.slug = body.slug;
       if (body.title !== undefined) updates.title = body.title;
       if (body.sortOrder !== undefined) updates.sortOrder = body.sortOrder;
 
-      await db.update(sections).set(updates).where(eq(sections.id, params.sectionId));
-      return db.query.sections.findFirst({ where: eq(sections.id, params.sectionId) });
+      await db.update(sections).set(updates).where(sectionWhere);
+      return db.query.sections.findFirst({ where: sectionWhere });
     },
     {
       body: t.Partial(
         t.Object({
-          slug: t.String({ minLength: 1, maxLength: 100 }),
+          slug: existingSlugSchema(),
           title: t.String({ minLength: 1, maxLength: 255 }),
-          sortOrder: t.Number({ minimum: 0, maximum: 100000 }),
+          sortOrder: t.Integer({ minimum: 0, maximum: 100000 }),
         })
       ),
       detail: { summary: "Update a section" },
@@ -298,6 +349,18 @@ export const modulesRoute = new Elysia({ prefix: "/modules", tags: ["modules"] }
     async ({ request, set, params }) => {
       const claims = requireAdmin(request, set);
       if (!claims) return { error: "Admin access required" };
+
+      const existing = await db.query.sections.findFirst({
+        where: and(
+          eq(sections.id, params.sectionId),
+          eq(sections.moduleId, params.moduleId),
+          isNull(sections.archivedAtUTC)
+        ),
+      });
+      if (!existing) {
+        set.status = 404;
+        return { error: "Section not found" };
+      }
 
       const now = new Date();
 
@@ -358,7 +421,7 @@ export const modulesRoute = new Elysia({ prefix: "/modules", tags: ["modules"] }
       body: t.Object({
         title: t.String({ minLength: 1, maxLength: 255 }),
         body: t.String({ minLength: 1, maxLength: 50000 }),
-        sortOrder: t.Optional(t.Number({ minimum: 0, maximum: 100000 })),
+        sortOrder: t.Optional(t.Integer({ minimum: 0, maximum: 100000 })),
         badgeJson: t.Optional(t.String({ maxLength: 10000 })),
       }),
       detail: { summary: "Create a guidance doc within a section" },
@@ -370,6 +433,19 @@ export const modulesRoute = new Elysia({ prefix: "/modules", tags: ["modules"] }
     async ({ request, set, params, body }) => {
       const claims = requireAdmin(request, set);
       if (!claims) return { error: "Admin access required" };
+      const empty = rejectEmptyPatch(body, set);
+      if (empty) return empty;
+
+      const docWhere = and(
+        eq(guidanceDocs.id, params.docId),
+        eq(guidanceDocs.sectionId, params.sectionId),
+        isNull(guidanceDocs.archivedAtUTC)
+      );
+      const existing = await db.query.guidanceDocs.findFirst({ where: docWhere });
+      if (!existing) {
+        set.status = 404;
+        return { error: "Guidance doc not found" };
+      }
 
       const updates: Partial<typeof guidanceDocs.$inferInsert> = {};
       if (body.title !== undefined) updates.title = body.title;
@@ -377,15 +453,15 @@ export const modulesRoute = new Elysia({ prefix: "/modules", tags: ["modules"] }
       if (body.sortOrder !== undefined) updates.sortOrder = body.sortOrder;
       if (body.badgeJson !== undefined) updates.badgeJson = body.badgeJson;
 
-      await db.update(guidanceDocs).set(updates).where(eq(guidanceDocs.id, params.docId));
-      return db.query.guidanceDocs.findFirst({ where: eq(guidanceDocs.id, params.docId) });
+      await db.update(guidanceDocs).set(updates).where(docWhere);
+      return db.query.guidanceDocs.findFirst({ where: docWhere });
     },
     {
       body: t.Partial(
         t.Object({
           title: t.String({ minLength: 1, maxLength: 255 }),
           body: t.String({ minLength: 1, maxLength: 50000 }),
-          sortOrder: t.Number({ minimum: 0, maximum: 100000 }),
+          sortOrder: t.Integer({ minimum: 0, maximum: 100000 }),
           badgeJson: t.String({ maxLength: 10000 }),
         })
       ),
@@ -399,10 +475,20 @@ export const modulesRoute = new Elysia({ prefix: "/modules", tags: ["modules"] }
       const claims = requireAdmin(request, set);
       if (!claims) return { error: "Admin access required" };
 
-      await db
+      const result = await db
         .update(guidanceDocs)
         .set({ archivedAtUTC: new Date() })
-        .where(eq(guidanceDocs.id, params.docId));
+        .where(
+          and(
+            eq(guidanceDocs.id, params.docId),
+            eq(guidanceDocs.sectionId, params.sectionId),
+            isNull(guidanceDocs.archivedAtUTC)
+          )
+        );
+      if (mysqlAffectedRows(result) === 0) {
+        set.status = 404;
+        return { error: "Guidance doc not found" };
+      }
       return { ok: true };
     },
     { detail: { summary: "Archive a guidance doc" } }
