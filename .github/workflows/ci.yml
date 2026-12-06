@@ -11,6 +11,7 @@ on:
 jobs:
   checks:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -39,6 +40,7 @@ jobs:
         run: bun run build:api && bun run build:frontend
 
       - name: Test
+        timeout-minutes: 5
         run: bun run test
 
   e2e:
@@ -92,9 +94,11 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Run migrations
+        timeout-minutes: 3
         run: bun run db:migrate
 
       - name: Seed database
+        timeout-minutes: 3
         run: bun run db:seed
 
       - name: Install Playwright browser
