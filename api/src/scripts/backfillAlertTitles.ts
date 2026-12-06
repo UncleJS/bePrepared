@@ -10,13 +10,15 @@
  * Safe to re-run — idempotent (just rewrites the same values).
  */
 
-import { db } from "../db/client";
+import { db, setDbQueryTimeout } from "../db/client";
 import * as schema from "../db/schema";
 import { eq, isNull, and } from "drizzle-orm";
 
 const { alerts, inventoryLots, inventoryItems, maintenanceSchedules, equipmentItems } = schema;
 
 async function main() {
+  // One-off job over every alert; individual updates may be slow on big tables.
+  setDbQueryTimeout(0);
   console.log("[backfill] Loading active alerts...");
 
   const activeAlerts = await db.query.alerts.findMany({

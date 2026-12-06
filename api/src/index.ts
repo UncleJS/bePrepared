@@ -22,6 +22,8 @@ import { adminAlertsRoute, alertsRoute } from "./routes/alerts";
 import { settingsRoute } from "./routes/settings";
 import { planningRoute } from "./routes/planning";
 import { shouldRejectBodySize } from "./lib/bodyLimit";
+import { exceedsJsonDepth } from "./lib/jsonDepth";
+import { isDbUnavailable, withDeadline } from "./lib/dbErrors";
 
 const PORT = Number(process.env.PORT ?? 9995);
 const NODE_ENV = (process.env.NODE_ENV ?? "development").toLowerCase();
@@ -30,6 +32,8 @@ const AUTH_ENABLED = (process.env.AUTH_ENABLED ?? "true") === "true";
 const API_AUTH_SECRET = resolveApiAuthSecret();
 const ALLOW_LOCALHOST_CORS_IN_PRODUCTION =
   (process.env.ALLOW_LOCALHOST_CORS_IN_PRODUCTION ?? "false") === "true";
+/** Probes answer within this many ms even when the DB hangs. */
+const PROBE_DEADLINE_MS = 3_000;
 const CORS_ORIGINS = (process.env.CORS_ORIGINS ?? "http://localhost:10092")
   .split(",")
   .map((s) => s.trim())
@@ -79,6 +83,13 @@ function applySecurityHeaders(set: { headers: Record<string, string | number> },
   }
 }
 
+function jsonError(status: number, error: string): Response {
+  return new Response(JSON.stringify({ error }), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
 function isDuplicateKey(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const mysqlError = error as Error & { code?: string; errno?: number };
@@ -104,10 +115,7 @@ export function createApp() {
         try {
           measuredBytes = (await request.clone().arrayBuffer()).byteLength;
         } catch {
-          return new Response(JSON.stringify({ error: "Payload too large" }), {
-            status: 413,
-            headers: { "content-type": "application/json" },
-          });
+          return jsonError(413, "Payload too large");
         }
       }
       if (
@@ -118,10 +126,19 @@ export function createApp() {
           measuredBytes,
         })
       ) {
-        return new Response(JSON.stringify({ error: "Payload too large" }), {
-          status: 413,
-          headers: { "content-type": "application/json" },
-        });
+        return jsonError(413, "Payload too large");
+      }
+
+      // Deeply nested JSON overflows the stack in the parser/validator (500).
+      // The body is at most MAX_BODY_BYTES here, so scanning it is cheap.
+      if (contentType?.toLowerCase().includes("json")) {
+        let text: string;
+        try {
+          text = await request.clone().text();
+        } catch {
+          return jsonError(400, "Unreadable request body");
+        }
+        if (exceedsJsonDepth(text)) return jsonError(400, "Request body is nested too deeply");
       }
     })
     .derive(({ request }) => {
@@ -169,6 +186,12 @@ export function createApp() {
         return { error: "Conflict" };
       }
       if (code === "VALIDATION" || code === "PARSE" || code === "NOT_FOUND") return;
+      if (isDbUnavailable(error)) {
+        logger.error("Database unavailable", { err: String(error) });
+        set.status = 503;
+        set.headers["retry-after"] = "5";
+        return { error: "Service unavailable" };
+      }
       logger.error("Unhandled API error", { err: String(error) });
       set.status = 500;
       return { error: "Internal error" };
@@ -211,7 +234,7 @@ export function createApp() {
     .get("/", () => ({ status: "ok", name: "bePrepared API", version: "0.1.0" }))
     .get("/live", async ({ set }) => {
       try {
-        await db.execute(sql`SELECT 1`);
+        await withDeadline(db.execute(sql`SELECT 1`), PROBE_DEADLINE_MS, "liveness DB ping");
         return { status: "ok", ts: new Date().toISOString() };
       } catch (err) {
         logger.error("Liveness probe DB check failed", { err: String(err) });
@@ -224,7 +247,11 @@ export function createApp() {
         // Query an actual application table — not just SELECT 1 — so the probe
         // verifies: (1) DB connection is alive, (2) migrations have been applied
         // (table exists), and (3) seed data is present (app is ready for users).
-        const rows = await db.select({ id: modules.id }).from(modules).limit(1);
+        const rows = await withDeadline(
+          db.select({ id: modules.id }).from(modules).limit(1),
+          PROBE_DEADLINE_MS,
+          "readiness DB check"
+        );
         if (rows.length === 0) {
           logger.error("Health probe: modules table is empty — seed data missing");
           set.status = 503;
