@@ -29,7 +29,7 @@
 
 [↑ TOC](#table-of-contents)
 
-- **Base URL**: `http://localhost:9996` (dev) / `http://localhost:9995` (prod) — the frontend SPA calls the API directly; there is no BFF proxy
+- **Base URL**: `http://localhost:10093` (dev) / `http://localhost:10091` (prod) — the frontend SPA calls the API directly; there is no BFF proxy
 - **Interactive docs**: `GET /docs` — Swagger UI (`Try it out` disabled in production)
 - **Machine-readable spec**: `GET /docs/json` — OpenAPI 3.0 JSON
 - **Content-Type**: `application/json` for all request bodies

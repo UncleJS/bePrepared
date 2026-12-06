@@ -14,7 +14,7 @@
 #   Run this once on a fresh machine. For subsequent code updates use
 #   update.sh; for teardown use uninstall.sh.
 #
-# PREREQUISITES
+# PREREQUISITES  (checked: rootless podman, systemd user session)
 #   - Podman installed and configured for rootless operation
 #   - systemd user session active (loginctl enable-linger <user> if needed)
 #   - .env present at repo root (cp .env.example .env, then set all values)
@@ -55,10 +55,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-DEPLOY_DIR="$PROJECT_ROOT/deploy"
-QUADLET_DIR="$HOME/.config/containers/systemd"
-ENV_FILE="$PROJECT_ROOT/.env"
+# shellcheck source=scripts/common.sh
+source "$SCRIPT_DIR/common.sh"
 SKIP_SEED=false
 WITH_DEMO=false
 
@@ -76,6 +74,8 @@ for arg in "$@"; do
       echo "  --skip-seed   Build and start the pod but do not seed the database"
       echo "  --with-demo   Also load the demo household and admin user"
       echo "  -h, --help    Show this help message"
+      echo ""
+      echo "Env: JOB=<slug> PORT_OFFSET=<n> install a parallel instance (see scripts/common.sh)."
       exit 0
       ;;
     *) echo "Unknown argument: $arg"; exit 1 ;;
@@ -86,7 +86,20 @@ echo "==> bePrepared install.sh"
 echo "    Project root : $PROJECT_ROOT"
 echo "    Quadlet dir  : $QUADLET_DIR"
 echo "    Skip seed    : $SKIP_SEED"
+echo "    Instance     : ${JOB:-main} (port offset ${PORT_OFFSET})"
+echo "    Host ports   : frontend 127.0.0.1:${FRONTEND_HOST_PORT}, API 127.0.0.1:${API_HOST_PORT}"
 echo ""
+
+# ── Prerequisites ─────────────────────────────────────────────────────────────
+if ! command -v podman >/dev/null 2>&1; then
+  echo "ERROR: podman not found."; exit 1
+fi
+if [[ "$(podman info --format '{{.Host.Security.Rootless}}' 2>/dev/null)" != "true" ]]; then
+  echo "ERROR: podman must run rootless (as your user, without sudo)."; exit 1
+fi
+if ! systemctl --user show-environment >/dev/null 2>&1; then
+  echo "ERROR: no systemd user session (try: loginctl enable-linger \"$USER\")."; exit 1
+fi
 
 # ── Guards ────────────────────────────────────────────────────────────────────
 # Verify that the repo-local .env file exists before touching anything else.
@@ -100,26 +113,11 @@ if [[ ! -f "$ENV_FILE" ]]; then
 fi
 
 # ── Build images ──────────────────────────────────────────────────────────────
-# Build all three prod container images. The build context is always the repo
-# root so COPY directives in the Containerfiles resolve correctly.
-#
-# VITE_API_URL must be passed as a build-arg so Vite bakes the correct API
-# origin into the JS bundle at image build time.  We read it from .env (with a
-# safe default of http://localhost:9995) so the value always matches whatever
-# the operator has configured.
-
-VITE_API_URL="$(grep '^VITE_API_URL=' "$ENV_FILE" | cut -d= -f2- || true)"
-VITE_API_URL="${VITE_API_URL:-http://localhost:9995}"
-echo "==> VITE_API_URL=$VITE_API_URL (baked into frontend bundle)"
+# build.sh builds api, worker and frontend. VITE_API_URL comes from .env, or
+# defaults to this instance's API host port (scripts/common.sh).
 
 echo "==> Building container images..."
-podman build -f "$DEPLOY_DIR/Containerfile.api"      -t beprepared-api:latest      "$PROJECT_ROOT"
-podman build -f "$DEPLOY_DIR/Containerfile.worker"   -t beprepared-worker:latest   "$PROJECT_ROOT"
-podman build \
-  --build-arg "VITE_API_URL=$VITE_API_URL" \
-  -f "$DEPLOY_DIR/Containerfile.frontend" \
-  -t beprepared-frontend:latest \
-  "$PROJECT_ROOT"
+"$SCRIPT_DIR/build.sh"
 echo "==> Images built."
 
 # ── Split env ─────────────────────────────────────────────────────────────────
@@ -129,24 +127,14 @@ echo "==> Splitting .env into per-service files..."
 "$SCRIPT_DIR/split-env.sh"
 
 # ── Quadlet sync ──────────────────────────────────────────────────────────────
-# Copy Quadlet unit files from deploy/quadlet/ to the systemd user-unit dir.
-# %%REPO_DIR%% becomes this clone's absolute path. %%WORKER_HEALTH_MMIN%% is
-# 2× WORKER_INTERVAL_MS in minutes (minimum 30).
-
-WORKER_INTERVAL_MS="$(grep '^WORKER_INTERVAL_MS=' "$ENV_FILE" | cut -d= -f2- || true)"
-WORKER_INTERVAL_MS="${WORKER_INTERVAL_MS:-900000}"
-WORKER_HEALTH_MMIN=$(( (WORKER_INTERVAL_MS * 2 + 59999) / 60000 ))
-if [[ "$WORKER_HEALTH_MMIN" -lt 30 ]]; then WORKER_HEALTH_MMIN=30; fi
+# Render deploy/quadlet/* into the systemd user-unit dir: %%REPO_DIR%% becomes
+# this clone's path, @..._HOST_PORT@ the host ports from common.sh,
+# %%WORKER_HEALTH_MMIN%% 2x WORKER_INTERVAL_MS in minutes (minimum 30), and
+# with JOB set every name gets the -<job> suffix.
 
 echo "==> Installing Quadlet units to $QUADLET_DIR..."
-mkdir -p "$QUADLET_DIR"
-for f in "$DEPLOY_DIR/quadlet/"*.container "$DEPLOY_DIR/quadlet/"*.volume "$DEPLOY_DIR/quadlet/"*.pod; do
-  dest="${QUADLET_DIR}/$(basename "${f}")"
-  sed -e "s|%%REPO_DIR%%|${PROJECT_ROOT}|g" \
-      -e "s|%%WORKER_HEALTH_MMIN%%|${WORKER_HEALTH_MMIN}|g" \
-      "${f}" > "${dest}"
-done
-echo "==> Units installed (worker health window: ${WORKER_HEALTH_MMIN} min)."
+install_prod_units
+echo "==> Units installed."
 
 # ── systemd reload ────────────────────────────────────────────────────────────
 echo "==> Reloading systemd user daemon..."
@@ -157,21 +145,21 @@ systemctl --user daemon-reload
 # racing an empty schema.
 
 echo "==> Starting pod and database..."
-systemctl --user start beprepared-pod beprepared-db
+systemctl --user start "$POD_SERVICE" "$DB_CTR"
 
 echo "==> Waiting for MariaDB to initialise (up to 120s)..."
-DB_USER="$(grep '^DB_USER=' "$ENV_FILE" | cut -d= -f2- || true)"
-DB_PASSWORD="$(grep '^DB_PASSWORD=' "$ENV_FILE" | cut -d= -f2- || true)"
-DB_NAME="$(grep '^DB_NAME=' "$ENV_FILE" | cut -d= -f2- || true)"
+DB_USER="$(env_get DB_USER)"
+DB_PASSWORD="$(env_get DB_PASSWORD)"
+DB_NAME="$(env_get DB_NAME)"
 for i in $(seq 1 120); do
-  if podman exec beprepared-db mariadb -u "$DB_USER" -p"$DB_PASSWORD" "$DB_NAME" \
+  if podman exec "$DB_CTR" mariadb -u "$DB_USER" -p"$DB_PASSWORD" "$DB_NAME" \
        -e "SELECT 1;" 2>/dev/null | grep -q 1; then
     echo "==> MariaDB ready (app user + database verified)."
     break
   fi
   if [[ "$i" -eq 120 ]]; then
     echo "ERROR: MariaDB did not become ready in time."
-    echo "  Check logs: journalctl --user -u beprepared-db -n 50"
+    echo "  Check logs: journalctl --user -u $DB_CTR -n 50"
     exit 1
   fi
   echo "    ...waiting ($i/120)"
@@ -193,8 +181,12 @@ else
 fi
 
 echo "==> Starting API, worker, and frontend..."
-systemctl --user start beprepared-api beprepared-worker beprepared-frontend
+systemctl --user start "$API_CTR" "$WORKER_CTR" "$FRONTEND_CTR"
 
 echo ""
 echo "==> Verifying services..."
 "$SCRIPT_DIR/status.sh"
+
+echo ""
+echo "    Frontend : http://localhost:${FRONTEND_HOST_PORT}"
+echo "    API      : http://localhost:${API_HOST_PORT}"

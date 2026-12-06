@@ -5,6 +5,10 @@
 #   Exec:    podman exec -it beprepared-dev bun run db:migrate
 
 FROM docker.io/oven/bun:1
+# Every layer carries the instance label, so uninstall.sh can find and prune
+# the build cache (podman build --label tags only the final image).
+ARG APP_LABEL=beprepared
+LABEL app=${APP_LABEL}
 
 WORKDIR /app
 

@@ -34,6 +34,8 @@
 # Run from the project root.
 # =============================================================================
 set -euo pipefail
+# shellcheck source=scripts/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 # ── Args ──────────────────────────────────────────────────────────────────────
 # No positional arguments are accepted; only -h/--help is valid.
@@ -44,6 +46,7 @@ for arg in "$@"; do
       echo "Usage: ./scripts/start.sh"
       echo ""
       echo "Starts the full bePrepared pod (all services) via systemctl --user."
+      echo "Env: JOB=<slug> PORT_OFFSET=<n> start a parallel instance."
       exit 0
       ;;
     *) echo "Unknown argument: $arg"; exit 1 ;;
@@ -54,7 +57,9 @@ done
 # Podman Quadlet's pod unit brings up all member containers in the order defined
 # by their Requires= / After= directives (db → api + worker → frontend).
 
-echo "==> Starting beprepared-pod..."
-systemctl --user start beprepared-pod
+echo "==> Starting ${POD_SERVICE}..."
+systemctl --user start "$POD_SERVICE"
 echo "==> Pod started."
+echo "    Frontend : http://localhost:${FRONTEND_HOST_PORT}"
+echo "    API      : http://localhost:${API_HOST_PORT}"
 echo "    Run ./scripts/status.sh to verify."

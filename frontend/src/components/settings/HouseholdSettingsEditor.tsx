@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { errorProps, focusFirstInvalid } from "@/lib/formErrors";
+import { StatusMessage } from "@/components/ui/StatusMessage";
 
 type Household = {
   id: string;
@@ -35,17 +37,30 @@ export function HouseholdSettingsEditor({
   const [adminMessage, setAdminMessage] = useState<string | null>(null);
   const [adminError, setAdminError] = useState<string | null>(null);
 
+  // Field-level validation (shown only after a submit attempt)
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [peopleError, setPeopleError] = useState<string | null>(null);
+  const [newNameError, setNewNameError] = useState<string | null>(null);
+  const [newPeopleError, setNewPeopleError] = useState<string | null>(null);
+  const ownFormRef = useRef<HTMLFormElement>(null);
+  const createFormRef = useRef<HTMLFormElement>(null);
+  const fieldId = useId();
+
   async function onSave() {
     const people = Number(targetPeople);
     setMessage(null);
     setError(null);
 
-    if (!name.trim()) {
-      setError("Household name is required.");
-      return;
-    }
-    if (!Number.isInteger(people) || people < 1) {
-      setError("Household size must be a whole number of at least 1.");
+    const nameMsg = name.trim() ? null : "Household name is required.";
+    const peopleMsg =
+      !Number.isInteger(people) || people < 1
+        ? "Household size must be a whole number of at least 1."
+        : null;
+    setNameError(nameMsg);
+    setPeopleError(peopleMsg);
+    if (nameMsg || peopleMsg) {
+      setError(nameMsg ?? peopleMsg);
+      focusFirstInvalid(ownFormRef.current);
       return;
     }
 
@@ -72,12 +87,14 @@ export function HouseholdSettingsEditor({
     setAdminError(null);
     const people = Number(newTargetPeople);
 
-    if (!newName.trim()) {
-      setAdminError("Household name is required.");
-      return;
-    }
-    if (!Number.isInteger(people) || people < 1) {
-      setAdminError("Household size must be at least 1.");
+    const nameMsg = newName.trim() ? null : "Household name is required.";
+    const peopleMsg =
+      !Number.isInteger(people) || people < 1 ? "Household size must be at least 1." : null;
+    setNewNameError(nameMsg);
+    setNewPeopleError(peopleMsg);
+    if (nameMsg || peopleMsg) {
+      setAdminError(nameMsg ?? peopleMsg);
+      focusFirstInvalid(createFormRef.current);
       return;
     }
 
@@ -102,63 +119,99 @@ export function HouseholdSettingsEditor({
   return (
     <div className="space-y-6">
       {/* ── Own household settings ── */}
-      <div className="rounded-lg border border-border bg-card p-4 space-y-4">
+      <form
+        ref={ownFormRef}
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          void onSave();
+        }}
+        className="rounded-lg border border-border bg-card p-4 space-y-4"
+      >
         <h2 className="text-sm font-semibold uppercase tracking-wide text-foreground">
           Your Household
         </h2>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <label className="space-y-1">
-            <span className="block text-xs font-bold uppercase tracking-wide text-primary">
-              Household Name
-            </span>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
-            />
-          </label>
+          <div className="space-y-1">
+            <label className="block space-y-1">
+              <span className="block text-xs font-bold uppercase tracking-wide text-primary">
+                Household Name
+              </span>
+              <input
+                name="name"
+                {...errorProps(`${fieldId}-name-error`, nameError)}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
+              />
+            </label>
+            {nameError && (
+              <span id={`${fieldId}-name-error`} className="block text-xs text-destructive">
+                {nameError}
+              </span>
+            )}
+          </div>
 
-          <label className="space-y-1">
-            <span className="block text-xs font-bold uppercase tracking-wide text-primary">
-              Household Size (People)
-            </span>
-            <input
-              type="number"
-              min={1}
-              step={1}
-              value={targetPeople}
-              onChange={(e) => setTargetPeople(e.target.value)}
-              className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
-            />
-          </label>
+          <div className="space-y-1">
+            <label className="block space-y-1">
+              <span className="block text-xs font-bold uppercase tracking-wide text-primary">
+                Household Size (People)
+              </span>
+              <input
+                name="targetPeople"
+                type="number"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                min={1}
+                step={1}
+                {...errorProps(`${fieldId}-people-error`, peopleError)}
+                value={targetPeople}
+                onChange={(e) => setTargetPeople(e.target.value)}
+                className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
+              />
+            </label>
+            {peopleError && (
+              <span id={`${fieldId}-people-error`} className="block text-xs text-destructive">
+                {peopleError}
+              </span>
+            )}
+          </div>
 
           <label className="space-y-1 md:col-span-2">
             <span className="block text-xs font-bold uppercase tracking-wide text-primary">
               Notes
             </span>
             <textarea
+              name="notes"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               rows={3}
               placeholder="Optional notes about this household"
-              className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm resize-none"
+              className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
             />
           </label>
         </div>
 
         <button
-          type="button"
-          onClick={() => void onSave()}
+          type="submit"
           disabled={saving}
           className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
         >
           {saving ? "Saving..." : "Save Household"}
         </button>
 
-        {message && <p className="text-sm text-emerald-400">{message}</p>}
-        {error && <p className="text-sm text-destructive">{error}</p>}
-      </div>
+        <StatusMessage
+          message={message}
+          visible
+          className="text-sm text-emerald-700 dark:text-emerald-400"
+        />
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+      </form>
 
       {/* ── Admin: manage all households ── */}
       {isAdmin && (
@@ -197,38 +250,69 @@ export function HouseholdSettingsEditor({
           </div>
 
           {/* Create household form */}
-          <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-3">
+          <form
+            ref={createFormRef}
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault();
+              void createHousehold();
+            }}
+            className="rounded-lg border border-border bg-muted/20 p-4 space-y-3"
+          >
             <h3 className="text-xs font-semibold uppercase tracking-wide text-foreground">
               Create Household
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <label className="space-y-1">
-                <span className="block text-xs font-bold uppercase tracking-wide text-primary">
-                  Household Name *
-                </span>
-                <input
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Smith household"
-                  className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="block text-xs font-bold uppercase tracking-wide text-primary">
-                  Household Size (People)
-                </span>
-                <input
-                  type="number"
-                  min={1}
-                  value={newTargetPeople}
-                  onChange={(e) => setNewTargetPeople(e.target.value)}
-                  className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
-                />
-              </label>
+              <div className="space-y-1">
+                <label className="block space-y-1">
+                  <span className="block text-xs font-bold uppercase tracking-wide text-primary">
+                    Household Name <span aria-hidden="true">*</span>
+                  </span>
+                  <input
+                    name="name"
+                    required
+                    {...errorProps(`${fieldId}-new-name-error`, newNameError)}
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    placeholder="Smith household"
+                    className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </label>
+                {newNameError && (
+                  <span id={`${fieldId}-new-name-error`} className="block text-xs text-destructive">
+                    {newNameError}
+                  </span>
+                )}
+              </div>
+              <div className="space-y-1">
+                <label className="block space-y-1">
+                  <span className="block text-xs font-bold uppercase tracking-wide text-primary">
+                    Household Size (People)
+                  </span>
+                  <input
+                    name="targetPeople"
+                    type="number"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    min={1}
+                    {...errorProps(`${fieldId}-new-people-error`, newPeopleError)}
+                    value={newTargetPeople}
+                    onChange={(e) => setNewTargetPeople(e.target.value)}
+                    className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </label>
+                {newPeopleError && (
+                  <span
+                    id={`${fieldId}-new-people-error`}
+                    className="block text-xs text-destructive"
+                  >
+                    {newPeopleError}
+                  </span>
+                )}
+              </div>
               <div className="flex items-end">
                 <button
-                  type="button"
-                  onClick={() => void createHousehold()}
+                  type="submit"
                   disabled={creating}
                   className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground w-full disabled:opacity-50"
                 >
@@ -236,9 +320,17 @@ export function HouseholdSettingsEditor({
                 </button>
               </div>
             </div>
-            {adminMessage && <p className="text-sm text-emerald-400">{adminMessage}</p>}
-            {adminError && <p className="text-sm text-destructive">{adminError}</p>}
-          </div>
+            <StatusMessage
+              message={adminMessage}
+              visible
+              className="text-sm text-emerald-700 dark:text-emerald-400"
+            />
+            {adminError && (
+              <p role="alert" className="text-sm text-destructive">
+                {adminError}
+              </p>
+            )}
+          </form>
         </div>
       )}
     </div>

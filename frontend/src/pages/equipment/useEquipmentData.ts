@@ -9,6 +9,9 @@ export function useEquipmentData() {
   const [categories, setCategories] = useState<EquipmentCategory[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The message of the last failed list load. The page offers Retry only
+  // while this is the error on screen, not for validation or save errors.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const gates = useRef(createLoadGates()).current;
 
   const loadData = useCallback(
@@ -16,6 +19,7 @@ export function useEquipmentData() {
       const requestId = gates.beginList();
       setLoading(true);
       setError(null);
+      setLoadError(null);
       setEquipment([]);
       setCategories([]);
       try {
@@ -30,7 +34,9 @@ export function useEquipmentData() {
         if (!gates.isCurrentList(requestId)) return;
         setEquipment([]);
         setCategories([]);
-        setError(e instanceof Error ? e.message : "Failed to load equipment.");
+        const message = e instanceof Error ? e.message : "Failed to load equipment.";
+        setError(message);
+        setLoadError(message);
       } finally {
         if (gates.isCurrentList(requestId)) setLoading(false);
       }
@@ -61,6 +67,7 @@ export function useEquipmentData() {
     categories,
     loading,
     error,
+    loadError,
     setError,
     loadData,
     loadArchived,

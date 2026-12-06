@@ -1,3 +1,6 @@
+// Run in a zone west of UTC with DST, so local-day math would fail here.
+process.env.TZ = "America/New_York";
+
 import { describe, expect, it } from "bun:test";
 import {
   computeAlertSeverity,
@@ -7,6 +10,13 @@ import {
 } from "./alertSeverity";
 
 describe("alertSeverity", () => {
+  it("keeps the grace window in UTC days across a DST change", () => {
+    // Due 2026-03-07, 2-day grace ends 2026-03-09; US spring-forward is 2026-03-08.
+    const due = new Date("2026-03-07T00:00:00.000Z");
+    expect(computeAlertSeverity(due, new Date("2026-03-09T23:30:00.000Z"), 2)).toBe("due");
+    expect(computeAlertSeverity(due, new Date("2026-03-10T00:30:00.000Z"), 2)).toBe("overdue");
+  });
+
   it("computes overdue, due, and upcoming correctly", () => {
     const today = new Date("2026-03-06T10:00:00.000Z");
 

@@ -4,6 +4,8 @@ import { EMPTY_ITEM_FORM } from "./constants";
 import type { InventoryItem, ItemForm } from "./types";
 import { asNumberOrUndef, itemToForm } from "./utils";
 
+export const ITEM_NAME_REQUIRED = "Item name is required.";
+
 export function useInventoryItemActions({
   householdId,
   loadData,
@@ -29,7 +31,7 @@ export function useInventoryItemActions({
     setMessage(null);
     try {
       if (!createForm.name.trim()) {
-        setError("Item name is required.");
+        setError(ITEM_NAME_REQUIRED);
         return;
       }
       const createdItem = await apiFetch<InventoryItem>(`/inventory/${householdId}/items`, {
@@ -79,10 +81,14 @@ export function useInventoryItemActions({
     }
   }, [householdId, createForm, loadData, setError]);
 
-  const startEdit = useCallback((item: InventoryItem) => {
-    setEditingId(item.id);
-    setEditForm(itemToForm(item));
-  }, []);
+  const startEdit = useCallback(
+    (item: InventoryItem) => {
+      setError(null); // drop a stale create-form error
+      setEditingId(item.id);
+      setEditForm(itemToForm(item));
+    },
+    [setError]
+  );
 
   const cancelEdit = useCallback(() => {
     setEditingId(null);
@@ -90,6 +96,10 @@ export function useInventoryItemActions({
 
   const saveItemEdit = useCallback(async () => {
     if (!householdId || !editingId) return;
+    if (!editForm.name.trim()) {
+      setError(ITEM_NAME_REQUIRED);
+      return;
+    }
 
     setSaving(true);
     setError(null);

@@ -57,3 +57,39 @@ describe("households PATCH archive handling", () => {
     expect(body.error).toBe("Household not found");
   });
 });
+
+describe("households PATCH input validation", () => {
+  const patch = (body: unknown) =>
+    new Elysia().use(householdsRoute).handle(
+      new Request("http://localhost/households/household-1", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+    );
+
+  it("returns 400 No fields to update for an empty body", async () => {
+    activeRow = { id: "household-1", name: "Home" };
+    const res = await patch({});
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe("No fields to update");
+  });
+
+  it("rejects a whitespace-only name", async () => {
+    activeRow = { id: "household-1", name: "Home" };
+    const res = await patch({ name: "   " });
+    expect(res.status).toBe(422);
+  });
+
+  it("rejects a decimal targetPeople", async () => {
+    activeRow = { id: "household-1", name: "Home" };
+    const res = await patch({ targetPeople: 1.5 });
+    expect(res.status).toBe(422);
+  });
+
+  it("returns 400 for a NUL character in a string", async () => {
+    activeRow = { id: "household-1", name: "Home" };
+    const res = await patch({ notes: "a\u0000b" });
+    expect(res.status).toBe(400);
+  });
+});

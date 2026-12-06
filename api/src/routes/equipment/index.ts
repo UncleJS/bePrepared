@@ -10,15 +10,20 @@ import {
   requireCustomCategoryForHousehold,
   validateCategoryReplacementInput,
 } from "../_shared/categoryHelpers";
-import { parseISODate } from "../_shared/dates";
-import { DEFAULT_LIST_LIMIT, markTruncated } from "../../lib/listLimits";
-
-function optionalISODate(value: string | undefined, field: string): Date | undefined {
-  if (!value) return undefined;
-  return parseISODate(value, field);
-}
+import { optionalISODate } from "../_shared/dates";
+import {
+  rejectEmptyPatch,
+  rejectNulBytes,
+  slugSchema,
+  existingSlugSchema,
+  slugPatchError,
+  trimNameFields,
+} from "../_shared/validation";
+import { DEFAULT_LIST_LIMIT, markTruncated, mysqlAffectedRows } from "../../lib/listLimits";
 
 export const equipmentRoute = new Elysia({ prefix: "/equipment", tags: ["equipment"] })
+  .onTransform(trimNameFields)
+  .onBeforeHandle(rejectNulBytes)
 
   // Battery profiles
   .get(
@@ -64,10 +69,10 @@ export const equipmentRoute = new Elysia({ prefix: "/equipment", tags: ["equipme
           t.Literal("lead_acid"),
           t.Literal("other"),
         ]),
-        shelfLifeDays: t.Optional(t.Number({ minimum: 1, maximum: 36500 })),
-        recheckCycleDays: t.Optional(t.Number({ minimum: 1, maximum: 36500 })),
-        storageTempMin: t.Optional(t.Number({ minimum: -100, maximum: 200 })),
-        storageTempMax: t.Optional(t.Number({ minimum: -100, maximum: 200 })),
+        shelfLifeDays: t.Optional(t.Integer({ minimum: 1, maximum: 36500 })),
+        recheckCycleDays: t.Optional(t.Integer({ minimum: 1, maximum: 36500 })),
+        storageTempMin: t.Optional(t.Integer({ minimum: -100, maximum: 200 })),
+        storageTempMax: t.Optional(t.Integer({ minimum: -100, maximum: 200 })),
         notes: t.Optional(t.String({ maxLength: 10000 })),
       }),
       detail: { summary: "Create a battery profile" },
@@ -120,8 +125,8 @@ export const equipmentRoute = new Elysia({ prefix: "/equipment", tags: ["equipme
     {
       body: t.Object({
         name: t.String({ minLength: 1, maxLength: 255 }),
-        slug: t.String({ minLength: 1, maxLength: 100 }),
-        sortOrder: t.Optional(t.Number({ minimum: -10000, maximum: 10000 })),
+        slug: slugSchema(),
+        sortOrder: t.Optional(t.Integer({ minimum: -10000, maximum: 10000 })),
       }),
       detail: { summary: "Create custom equipment category" },
     }
@@ -132,12 +137,19 @@ export const equipmentRoute = new Elysia({ prefix: "/equipment", tags: ["equipme
     async ({ request, set, params, body }) => {
       const claims = await requireHouseholdScope(request, set, params.householdId);
       if (!claims) return { error: "Forbidden" };
+      const empty = rejectEmptyPatch(body, set);
+      if (empty) return empty;
 
       const row = await db.query.equipmentCategories.findFirst({
         where: eq(equipmentCategories.id, params.categoryId),
       });
       if (!requireCustomCategoryForHousehold(row, params.householdId, set)) {
         return { error: "Custom category not found" };
+      }
+      const slugError = slugPatchError(body.slug, row?.slug);
+      if (slugError) {
+        set.status = 400;
+        return { error: slugError };
       }
 
       await db
@@ -152,8 +164,8 @@ export const equipmentRoute = new Elysia({ prefix: "/equipment", tags: ["equipme
       body: t.Partial(
         t.Object({
           name: t.String({ minLength: 1, maxLength: 255 }),
-          slug: t.String({ minLength: 1, maxLength: 100 }),
-          sortOrder: t.Number({ minimum: -10000, maximum: 10000 }),
+          slug: existingSlugSchema(),
+          sortOrder: t.Integer({ minimum: -10000, maximum: 10000 }),
         })
       ),
       detail: { summary: "Update custom equipment category" },
@@ -352,7 +364,7 @@ export const equipmentRoute = new Elysia({ prefix: "/equipment", tags: ["equipme
     {
       body: t.Object({
         categoryId: t.Optional(t.String({ minLength: 36, maxLength: 36 })),
-        categorySlug: t.Optional(t.String({ minLength: 1, maxLength: 100 })),
+        categorySlug: t.Optional(existingSlugSchema()),
         name: t.String({ minLength: 1, maxLength: 500 }),
         model: t.Optional(t.String({ maxLength: 255 })),
         serialNo: t.Optional(t.String({ maxLength: 255 })),
@@ -377,6 +389,20 @@ export const equipmentRoute = new Elysia({ prefix: "/equipment", tags: ["equipme
     async ({ request, set, params, body }) => {
       const claims = await requireHouseholdScope(request, set, params.householdId);
       if (!claims) return { error: "Forbidden" };
+      const empty = rejectEmptyPatch(body, set);
+      if (empty) return empty;
+
+      const existing = await db.query.equipmentItems.findFirst({
+        where: and(
+          eq(equipmentItems.id, params.itemId),
+          eq(equipmentItems.householdId, params.householdId),
+          isNull(equipmentItems.archivedAtUTC)
+        ),
+      });
+      if (!existing) {
+        set.status = 404;
+        return { error: "Equipment item not found" };
+      }
 
       if (body.categoryId) {
         const category = await db.query.equipmentCategories.findFirst({
@@ -427,7 +453,7 @@ export const equipmentRoute = new Elysia({ prefix: "/equipment", tags: ["equipme
       body: t.Partial(
         t.Object({
           categoryId: t.String({ minLength: 36, maxLength: 36 }),
-          categorySlug: t.String({ minLength: 1, maxLength: 100 }),
+          categorySlug: existingSlugSchema(),
           name: t.String({ minLength: 1, maxLength: 500 }),
           model: t.String({ maxLength: 255 }),
           serialNo: t.String({ maxLength: 255 }),
@@ -452,7 +478,7 @@ export const equipmentRoute = new Elysia({ prefix: "/equipment", tags: ["equipme
       const claims = await requireHouseholdScope(request, set, params.householdId);
       if (!claims) return { error: "Forbidden" };
 
-      await db
+      const result = await db
         .update(equipmentItems)
         .set({ archivedAtUTC: new Date() })
         .where(
@@ -462,6 +488,10 @@ export const equipmentRoute = new Elysia({ prefix: "/equipment", tags: ["equipme
             isNull(equipmentItems.archivedAtUTC)
           )
         );
+      if (mysqlAffectedRows(result) === 0) {
+        set.status = 404;
+        return { error: "Equipment item not found" };
+      }
       return { archived: true };
     },
     { detail: { summary: "Archive an equipment item" } }

@@ -85,8 +85,8 @@ export function SideNav({
             className={clsx(
               "flex items-center gap-3 px-4 py-2.5 text-sm font-medium transition-colors",
               active
-                ? "bg-primary/20 text-white border-r-2 border-primary"
-                : "text-white hover:text-white hover:bg-accent"
+                ? "bg-primary/20 text-foreground border-r-2 border-primary"
+                : "text-foreground hover:text-foreground hover:bg-accent"
             )}
           >
             <Icon size={16} />
@@ -102,8 +102,8 @@ export function SideNav({
         className={clsx(
           "flex items-center gap-3 px-4 py-2.5 text-sm font-medium transition-colors w-full text-left",
           inSettings
-            ? "bg-primary/20 text-white border-r-2 border-primary"
-            : "text-white hover:text-white hover:bg-accent"
+            ? "bg-primary/20 text-foreground border-r-2 border-primary"
+            : "text-foreground hover:text-foreground hover:bg-accent"
         )}
       >
         <Settings size={16} />
@@ -126,7 +126,7 @@ export function SideNav({
                   "flex items-center gap-2 pl-9 pr-4 py-2 text-xs font-medium transition-colors",
                   active
                     ? "bg-primary/15 text-primary border-r-2 border-primary"
-                    : "text-foreground hover:text-white hover:bg-accent"
+                    : "text-foreground hover:text-foreground hover:bg-accent"
                 )}
               >
                 <Icon size={13} />

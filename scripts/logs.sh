@@ -46,6 +46,8 @@
 # Run from the project root.
 # =============================================================================
 set -euo pipefail
+# shellcheck source=scripts/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 # ── Args ──────────────────────────────────────────────────────────────────────
 # The first recognised service name is captured as SERVICE; everything else
@@ -88,15 +90,14 @@ for arg in "$@"; do
 done
 
 # ── Unit selection ────────────────────────────────────────────────────────────
-# Build the journalctl -u pattern. A wildcard matches all bePrepared units when
-# no service was specified; an exact name targets only one unit.
-
+# Exact unit names of this instance only (never another JOB instance's units).
+UNIT_ARGS=()
 if [[ -z "$SERVICE" ]]; then
-  UNIT_PATTERN="beprepared*"
+  for u in "${PROD_SERVICES[@]}" "${DEV_SERVICES[@]}"; do UNIT_ARGS+=(-u "$u"); done
   echo "==> Following logs for all bePrepared units (Ctrl+C to exit)..."
 else
-  UNIT_PATTERN="beprepared-${SERVICE}"
-  echo "==> Following logs for ${UNIT_PATTERN} (Ctrl+C to exit)..."
+  UNIT_ARGS=(-u "beprepared-${SERVICE}${SUFFIX}")
+  echo "==> Following logs for beprepared-${SERVICE}${SUFFIX} (Ctrl+C to exit)..."
 fi
 
 # Default to -f (follow mode) when no passthrough args were given so the
@@ -109,5 +110,4 @@ fi
 # Replace the shell process with journalctl so that Ctrl+C propagates correctly
 # and the exit code from journalctl is returned directly to the caller.
 
-# shellcheck disable=SC2086
-exec journalctl --user -u "$UNIT_PATTERN" "${EXTRA_ARGS[@]}"
+exec journalctl --user "${UNIT_ARGS[@]}" "${EXTRA_ARGS[@]}"

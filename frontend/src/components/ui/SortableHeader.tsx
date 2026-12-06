@@ -21,7 +21,11 @@ export function SortableHeader<K extends string>({
   const active = sort.key === colKey;
 
   return (
-    <th className={className}>
+    <th
+      scope="col"
+      className={className}
+      aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}
+    >
       <button
         type="button"
         onClick={() => onSort(colKey)}
@@ -30,12 +34,12 @@ export function SortableHeader<K extends string>({
         {label}
         {active ? (
           sort.dir === "asc" ? (
-            <ArrowUp size={13} className="text-foreground" />
+            <ArrowUp size={13} className="text-foreground" aria-hidden="true" />
           ) : (
-            <ArrowDown size={13} className="text-foreground" />
+            <ArrowDown size={13} className="text-foreground" aria-hidden="true" />
           )
         ) : (
-          <ArrowUpDown size={13} className="opacity-40" />
+          <ArrowUpDown size={13} className="opacity-40" aria-hidden="true" />
         )}
       </button>
     </th>
@@ -50,6 +54,9 @@ export function nextSort<K extends string>(current: SortState<K>, key: K): SortS
   return { key, dir: "asc" };
 }
 
+/** Shared collator: case-insensitive, numeric-aware ("Item 2" < "Item 10"). */
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
 /** Generic string comparator — nulls/empty last */
 function cmpStr(a: string, b: string, dir: SortDir): number {
   const emptyA = a === "";
@@ -57,7 +64,7 @@ function cmpStr(a: string, b: string, dir: SortDir): number {
   if (emptyA && emptyB) return 0;
   if (emptyA) return 1;
   if (emptyB) return -1;
-  const r = a.localeCompare(b, undefined, { sensitivity: "base" });
+  const r = collator.compare(a, b);
   return dir === "asc" ? r : -r;
 }
 
@@ -67,4 +74,22 @@ function cmpNum(a: number, b: number, dir: SortDir): number {
   return dir === "asc" ? r : -r;
 }
 
-export const sortHelpers = { cmpStr, cmpNum };
+/** Date comparator for ISO / yyyy-MM-dd strings — empty or unparseable values last */
+function cmpDate(a: string, b: string, dir: SortDir): number {
+  const ta = a ? Date.parse(a) : NaN;
+  const tb = b ? Date.parse(b) : NaN;
+  const badA = Number.isNaN(ta);
+  const badB = Number.isNaN(tb);
+  if (badA && badB) return 0;
+  if (badA) return 1;
+  if (badB) return -1;
+  const r = ta - tb;
+  return dir === "asc" ? r : -r;
+}
+
+/** Screen-reader text for a sort change, e.g. "Sorted by Name, ascending, 12 rows". */
+function sortAnnouncement(label: string, dir: SortDir, rows: number): string {
+  return `Sorted by ${label}, ${dir === "asc" ? "ascending" : "descending"}, ${rows} ${rows === 1 ? "row" : "rows"}`;
+}
+
+export const sortHelpers = { cmpStr, cmpNum, cmpDate, sortAnnouncement };

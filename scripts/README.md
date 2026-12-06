@@ -1,5 +1,8 @@
 # bePrepared — Deployment Scripts
 
+![License](https://img.shields.io/badge/license-CC_BY--NC--SA_4.0-lightgrey?style=flat-square)
+![Deploy](https://img.shields.io/badge/deploy-podman_quadlet-orange?style=flat-square)
+
 Scripts for installing, managing, and operating the bePrepared Podman pod.
 All scripts must be run from the **project root** (the directory that contains `deploy/`, `api/`, `frontend/`, etc.).
 
@@ -23,6 +26,8 @@ For full operational context — Quadlet unit files, backup/restore procedures, 
 12. [update.sh](#12-updatesh)
 13. [start-dev.sh](#13-start-devsh)
 14. [dev.sh](#14-devsh)
+15. [common.sh](#15-commonsh)
+16. [build.sh](#16-buildsh)
 
 ---
 
@@ -58,11 +63,12 @@ $EDITOR .env
 | Script         | Purpose                                                                        | Key Options                                                                                        |
 | -------------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
 | `install.sh`   | First-run setup: build images, install Quadlet units, start pod, migrate, seed | `--skip-seed`                                                                                      |
-| `uninstall.sh` | Stop pod, remove Quadlet units; optionally wipe volume and images              | `--yes`, `--remove-volumes`, `--remove-images`                                                     |
+| `uninstall.sh` | Remove services, containers, pods, images, base images, generated env files    | `--purge`, `--remove-quadlets`, `--keep-base-images`                                               |
+| `build.sh`     | Build images only, no restart                                                  | `api`, `worker`, `frontend`, `dev` (positional, default: api worker frontend)                      |
 | `rebuild.sh`   | Rebuild one or more container images and restart affected services             | `api`, `worker`, `frontend` (positional, default: all)                                             |
 | `start.sh`     | Start the full pod                                                             | —                                                                                                  |
 | `stop.sh`      | Stop the full pod                                                              | —                                                                                                  |
-| `restart.sh`   | Restart the pod or a single service                                            | `api`, `worker`, `frontend`, `db` (positional, default: pod)                                       |
+| `restart.sh`   | Restart the pod (stop.sh, then start.sh) or a single service                   | `api`, `worker`, `frontend`, `db` (positional, default: pod)                                       |
 | `status.sh`    | Check systemd unit status + API `/health` + frontend reachability              | —                                                                                                  |
 | `logs.sh`      | Tail journalctl logs                                                           | `api`, `worker`, `frontend`, `db` (positional, default: all); extra args forwarded to `journalctl` |
 | `db.sh`        | Run DB migrations and/or seed inside the API container                         | `migrate`, `seed`, `migrate+seed` (required subcommand)                                            |
@@ -119,38 +125,52 @@ All scripts accept `-h` / `--help`.
 
 [↑ TOC](#table-of-contents)
 
-**Full teardown.** Stops and disables project units, removes Podman runtime artifacts, removes Quadlet source files, reloads the daemon, and optionally purges the database volume and local images.
+**Full teardown.** Stops the prod and dev stacks and removes everything needed to build and run them. Idempotent; `JOB=<slug>` limits it to one parallel instance.
+
+Removed by default:
+
+- systemd user services (stopped, failed state cleared)
+- containers and pods (prod and dev, including infra containers)
+- images built by the repo (api, worker, frontend, dev) and their dangling layers
+- base images pulled for the repo (mariadb, bun), unless a container still uses them
+- the generated `.env.db`, `.env.api`, `.env.worker` and `.env.frontend` files (your `.env` is kept)
+
+Kept by default: the named volumes (database data) and the Quadlet units in `~/.config/containers/systemd/`.
 
 ### Synopsis
 
 ```
-./scripts/uninstall.sh [--yes] [--remove-volumes] [--remove-images]
+./scripts/uninstall.sh [--purge] [--remove-quadlets] [--keep-base-images]
 ```
 
 ### Options
 
-| Option             | Description                                                                                                                                            |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--yes`            | Skip interactive prompts (non-interactive / CI). Does **not** delete volumes — use `--remove-volumes` for that.                                        |
-| `--remove-volumes` | Delete all bePrepared Podman volumes (`systemd-beprepared-db`, `systemd-beprepared-dev`, `systemd-beprepared-dev-db`) — **destroys all database data** |
-| `--remove-images`  | Remove local `beprepared-*:latest` container images                                                                                                    |
-| `-h, --help`       | Show help and exit                                                                                                                                     |
+| Option                     | Description                                                                                                                                     |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--purge`                  | Also delete the named volumes (`systemd-beprepared-db`, `systemd-beprepared-dev`, `systemd-beprepared-dev-db`) — **destroys all database data** |
+| `--remove-quadlets`        | Also delete the Quadlet units from `~/.config/containers/systemd/` and run `daemon-reload`                                                      |
+| `--keep-base-images`       | Keep the pulled base images (mariadb, bun)                                                                                                      |
+| `--remove-volumes`         | Alias of `--purge`                                                                                                                              |
+| `--yes`, `--remove-images` | Accepted for compatibility; no-ops (the script never prompts, images are removed by default)                                                    |
+| `-h, --help`               | Show help and exit                                                                                                                              |
+
+At the end the script checks Podman and the unit directory for leftovers and exits non-zero if anything that should be gone remains.
 
 ### Examples
 
 ```bash
-# Teardown — no prompts; volumes kept, images removed
-./scripts/uninstall.sh --yes
-
-# Full clean wipe — no prompts, destroy DB volume and images (e.g. decommission)
-./scripts/uninstall.sh --yes --remove-volumes --remove-images
-
-# Interactive teardown — volumes always kept; prompts before removing images
+# Teardown: volumes and Quadlet units are kept
 ./scripts/uninstall.sh
+
+# Leave the host as if bePrepared was never installed (DATA LOSS)
+./scripts/uninstall.sh --purge --remove-quadlets
+
+# Remove only a parallel instance
+JOB=demo ./scripts/uninstall.sh --purge --remove-quadlets
 ```
 
-> **Warning:** `--remove-volumes` permanently deletes all MariaDB data. Take a backup first.
-> Volumes are **never** deleted unless `--remove-volumes` is explicitly passed — `--yes` alone does not touch data.
+> **Warning:** `--purge` permanently deletes all MariaDB data. Take a backup first.
+> Volumes are **never** deleted unless `--purge` (or its alias `--remove-volumes`) is passed.
 
 ---
 
@@ -194,7 +214,7 @@ All scripts accept `-h` / `--help`.
 
 [↑ TOC](#table-of-contents)
 
-**Start the full pod.** Equivalent to `systemctl --user start beprepared-pod`. All containers start in dependency order (DB → API → worker, frontend).
+**Start the full pod.** Equivalent to `systemctl --user start beprepared-pod`. All containers start in dependency order (DB → API → worker, frontend). Prints the frontend and API URLs when done (http://localhost:10090 and http://localhost:10091 for the main install).
 
 ### Synopsis
 
@@ -235,7 +255,7 @@ All scripts accept `-h` / `--help`.
 
 [↑ TOC](#table-of-contents)
 
-**Restart the pod or a single service.** Without arguments, restarts the full pod. With a service name, restarts only that container — useful after a targeted `rebuild.sh` or configuration change.
+**Restart the pod or a single service.** Without arguments, runs `stop.sh` and then `start.sh`. With a service name, restarts only that container — useful after a targeted `rebuild.sh` or configuration change.
 
 ### Synopsis
 
@@ -458,11 +478,11 @@ On every container start, in this order:
 
 ### Ports
 
-| Server   | Container port | Host port | URL                        |
-| -------- | -------------- | --------- | -------------------------- |
-| API      | 9995           | 9996      | http://localhost:9996      |
-| Swagger  | 9995           | 9996      | http://localhost:9996/docs |
-| Frontend | 9999           | 9997      | http://localhost:9997      |
+| Server   | Container port | Host port | URL                         |
+| -------- | -------------- | --------- | --------------------------- |
+| API      | 9995           | 10093     | http://localhost:10093      |
+| Swagger  | 9995           | 10093     | http://localhost:10093/docs |
+| Frontend | 9999           | 10092     | http://localhost:10092      |
 
 ### Viewing output
 
@@ -543,18 +563,18 @@ In order:
    Short sleeps between steps give MariaDB time to accept connections before the
    workspace container starts.
 
-5. **Health wait** — Polls host ports **9996** (API) and **9997** (Frontend)
+5. **Health wait** — Polls host ports **10093** (API) and **10092** (Frontend)
    every 2 s. Exits once both respond, or prints a log hint and exits after 90 s.
 
 ---
 
 ### Ports
 
-| Server   | Host port | URL                        |
-| -------- | --------- | -------------------------- |
-| API      | 9996      | http://localhost:9996      |
-| Swagger  | 9996      | http://localhost:9996/docs |
-| Frontend | 9997      | http://localhost:9997      |
+| Server   | Host port | URL                         |
+| -------- | --------- | --------------------------- |
+| API      | 10093     | http://localhost:10093      |
+| Swagger  | 10093     | http://localhost:10093/docs |
+| Frontend | 10092     | http://localhost:10092      |
 
 ---
 
@@ -590,3 +610,43 @@ podman exec -it beprepared-dev bun run typecheck
 | `scripts/install.sh`   | First-time setup — builds prod images and installs Quadlet units |
 
 ---
+
+## 15. common.sh
+
+[↑ TOC](#table-of-contents)
+
+Not run directly. Every other script sources it, so names and ports live in one place: pod, service, container, image and volume names, host ports, and container ports. Host ports are in the registered range **10090–10099** and are published on `127.0.0.1` by the Quadlet `PublishPort=` lines.
+
+| Stack | Service  | Host port | Container port |
+| ----- | -------- | --------- | -------------- |
+| prod  | Frontend | 10090     | 9999           |
+| prod  | API      | 10091     | 9995           |
+| dev   | Frontend | 10092     | 9999           |
+| dev   | API      | 10093     | 9995           |
+
+Parallel instances: set `JOB=<slug>` and `PORT_OFFSET=<n>` before any script. Every name gets the suffix `-<slug>` and `<n>` is added to each host port.
+
+```bash
+JOB=demo PORT_OFFSET=1000 ./scripts/install.sh   # frontend 11090, API 11091
+JOB=demo ./scripts/uninstall.sh --purge --remove-quadlets
+```
+
+---
+
+## 16. build.sh
+
+[↑ TOC](#table-of-contents)
+
+**Build images only.** Does not restart anything. To build and restart in one step use `rebuild.sh`.
+
+### Synopsis
+
+```
+./scripts/build.sh [api] [worker] [frontend] [dev]
+```
+
+With no argument it builds the three prod images (api, worker, frontend). `dev` builds the dev workspace image from `Containerfile.dev`. `JOB` and `PORT_OFFSET` select a parallel instance.
+
+---
+
+_Content licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) · bePrepared Disaster Preparedness System_

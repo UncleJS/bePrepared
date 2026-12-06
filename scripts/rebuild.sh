@@ -44,9 +44,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-DEPLOY_DIR="$PROJECT_ROOT/deploy"
-ENV_FILE="$PROJECT_ROOT/.env"
+# shellcheck source=scripts/common.sh
+source "$SCRIPT_DIR/common.sh"
 
 VALID_SERVICES=(api worker frontend)
 
@@ -101,30 +100,14 @@ echo ""
 # the frontend; fall back to the prod default if the key is not set.
 
 for svc in "${TARGETS[@]}"; do
-  echo "==> Building image: beprepared-${svc}:latest..."
-  if [[ "$svc" == "frontend" ]]; then
-    VITE_API_URL="$(grep '^VITE_API_URL=' "$ENV_FILE" 2>/dev/null | cut -d= -f2- || true)"
-    VITE_API_URL="${VITE_API_URL:-http://localhost:9995}"
-    echo "    VITE_API_URL=$VITE_API_URL (baked into bundle)"
-    podman build \
-      --build-arg "VITE_API_URL=$VITE_API_URL" \
-      -f "$DEPLOY_DIR/Containerfile.${svc}" \
-      -t "beprepared-${svc}:latest" \
-      "$PROJECT_ROOT"
-  else
-    podman build \
-      -f "$DEPLOY_DIR/Containerfile.${svc}" \
-      -t "beprepared-${svc}:latest" \
-      "$PROJECT_ROOT"
-  fi
-  echo "==> Image built: beprepared-${svc}:latest"
+  "$SCRIPT_DIR/build.sh" "$svc"
 
   if [[ "$NO_RESTART" == "true" ]]; then
     echo "==> Skipping restart (--no-restart)."
   else
-    echo "==> Restarting service: beprepared-${svc}..."
-    systemctl --user restart "beprepared-${svc}"
-    echo "==> Restarted: beprepared-${svc}"
+    echo "==> Restarting service: beprepared-${svc}${SUFFIX}..."
+    systemctl --user restart "beprepared-${svc}${SUFFIX}"
+    echo "==> Restarted: beprepared-${svc}${SUFFIX}"
   fi
   echo ""
 done

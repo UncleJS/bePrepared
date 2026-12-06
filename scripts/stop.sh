@@ -32,6 +32,8 @@
 # Run from the project root.
 # =============================================================================
 set -euo pipefail
+# shellcheck source=scripts/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 # ── Args ──────────────────────────────────────────────────────────────────────
 # No positional arguments are accepted; only -h/--help is valid.
@@ -42,6 +44,7 @@ for arg in "$@"; do
       echo "Usage: ./scripts/stop.sh"
       echo ""
       echo "Stops the full bePrepared pod (all services) via systemctl --user."
+      echo "Env: JOB=<slug> stop a parallel instance."
       exit 0
       ;;
     *) echo "Unknown argument: $arg"; exit 1 ;;
@@ -52,6 +55,6 @@ done
 # systemd stops member containers in reverse dependency order before stopping
 # the pod itself. All data volumes are left intact.
 
-echo "==> Stopping beprepared-pod..."
-systemctl --user stop beprepared-pod
+echo "==> Stopping ${POD_SERVICE}..."
+systemctl --user stop "$POD_SERVICE" 2>/dev/null || echo "    (${POD_SERVICE} not loaded or already stopped)"
 echo "==> Pod stopped."

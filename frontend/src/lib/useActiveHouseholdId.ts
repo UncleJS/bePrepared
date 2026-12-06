@@ -28,8 +28,7 @@ export function useActiveHouseholdId() {
     });
   }, [user]);
 
-  const householdId =
-    user?.isAdmin && cookieOverride ? cookieOverride : resolvedHouseholdId;
+  const householdId = user?.isAdmin && cookieOverride ? cookieOverride : resolvedHouseholdId;
 
   return { householdId, isLoading, user };
 }

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom";
 import { apiFetch } from "@/lib/api";
 import { useActiveHouseholdId } from "@/lib/useActiveHouseholdId";
+import { errorProps, focusFirstInvalid } from "@/lib/formErrors";
+import { StatusMessage } from "@/components/ui/StatusMessage";
 import { ChevronLeft, Pencil, Plus, Trash2 } from "lucide-react";
 
 type Category = { id: string; name: string; slug: string; isSystem: boolean; sortOrder: number };
@@ -42,6 +44,16 @@ export function CategoryManager({
   const nameId = useId();
   const slugId = useId();
   const sortId = useId();
+  const editNameId = useId();
+  const editSlugId = useId();
+  const editSortId = useId();
+  const archiveReplId = useId();
+  const sortErrorId = useId();
+  const editSortErrorId = useId();
+  const [sortError, setSortError] = useState<string | null>(null);
+  const [editSortError, setEditSortError] = useState<string | null>(null);
+  const createFormRef = useRef<HTMLFormElement>(null);
+  const editFormRef = useRef<HTMLFormElement>(null);
 
   const load = useCallback(async () => {
     if (!householdId) return;
@@ -76,6 +88,56 @@ export function CategoryManager({
     [categories, archiveId]
   );
 
+  async function createCategory() {
+    if (!householdId) return;
+    try {
+      const order = Number(sortOrder);
+      if (!sortOrder.trim() || !Number.isFinite(order)) {
+        setSortError("Sort order must be a number.");
+        setError("Sort order must be a number.");
+        focusFirstInvalid(createFormRef.current);
+        return;
+      }
+      setSortError(null);
+      await apiFetch(categoryPath(householdId), {
+        method: "POST",
+        body: JSON.stringify({ name, slug, sortOrder: order }),
+      });
+      setName("");
+      setSlug("");
+      setSortOrder("100");
+      setMessage("Category created.");
+      setError(null);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to create category.");
+    }
+  }
+
+  async function updateCategory() {
+    if (!householdId || !editingId) return;
+    try {
+      const order = Number(editSortOrder);
+      if (!editSortOrder.trim() || !Number.isFinite(order)) {
+        setEditSortError("Sort order must be a number.");
+        setError("Sort order must be a number.");
+        focusFirstInvalid(editFormRef.current);
+        return;
+      }
+      setEditSortError(null);
+      await apiFetch(`${categoryPath(householdId)}/${editingId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name: editName, slug: editSlug, sortOrder: order }),
+      });
+      setEditingId(null);
+      setMessage("Category updated.");
+      setError(null);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to update category.");
+    }
+  }
+
   if (isLoading) {
     return <p className="text-sm text-foreground">Loading session...</p>;
   }
@@ -98,10 +160,26 @@ export function CategoryManager({
         <p className="text-sm text-foreground">System + household custom categories.</p>
       </div>
 
-      {message && <p className="text-sm text-emerald-400">{message}</p>}
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      <StatusMessage
+        message={message}
+        visible
+        className="text-sm text-emerald-700 dark:text-emerald-400"
+      />
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
 
-      <div className="grid grid-cols-1 gap-3 rounded-lg border border-border bg-card p-4 md:grid-cols-4">
+      <form
+        ref={createFormRef}
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          void createCategory();
+        }}
+        className="grid grid-cols-1 gap-3 rounded-lg border border-border bg-card p-4 md:grid-cols-4"
+      >
         <div className="space-y-1">
           <label
             htmlFor={nameId}
@@ -111,6 +189,7 @@ export function CategoryManager({
           </label>
           <input
             id={nameId}
+            name="name"
             className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
             placeholder={namePlaceholder}
             value={name}
@@ -126,6 +205,10 @@ export function CategoryManager({
           </label>
           <input
             id={slugId}
+            name="slug"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
             placeholder={slugPlaceholder}
             value={slug}
@@ -141,40 +224,28 @@ export function CategoryManager({
           </label>
           <input
             id={sortId}
+            name="sortOrder"
+            inputMode="numeric"
+            pattern="-?[0-9]*"
+            {...errorProps(sortErrorId, sortError)}
             className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
             placeholder="100"
             value={sortOrder}
             onChange={(e) => setSortOrder(e.target.value)}
           />
+          {sortError && (
+            <p id={sortErrorId} className="text-xs text-destructive">
+              {sortError}
+            </p>
+          )}
         </div>
         <button
-          type="button"
+          type="submit"
           className="inline-flex self-end justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
-          onClick={async () => {
-            try {
-              const order = Number(sortOrder);
-              if (!Number.isFinite(order)) {
-                setError("Sort order must be a number.");
-                return;
-              }
-              await apiFetch(categoryPath(householdId), {
-                method: "POST",
-                body: JSON.stringify({ name, slug, sortOrder: order }),
-              });
-              setName("");
-              setSlug("");
-              setSortOrder("100");
-              setMessage("Category created.");
-              setError(null);
-              await load();
-            } catch (e) {
-              setError(e instanceof Error ? e.message : "Failed to create category.");
-            }
-          }}
         >
           <Plus size={14} /> Add Category
         </button>
-      </div>
+      </form>
 
       <div className="overflow-hidden rounded-lg border border-border">
         <table className="w-full text-sm">
@@ -205,6 +276,7 @@ export function CategoryManager({
                           setEditName(category.name);
                           setEditSlug(category.slug);
                           setEditSortOrder(String(category.sortOrder));
+                          setEditSortError(null);
                         }}
                       >
                         <Pencil size={12} /> Edit
@@ -229,59 +301,75 @@ export function CategoryManager({
       </div>
 
       {editingId && (
-        <div className="grid grid-cols-1 gap-3 rounded-lg border border-border bg-card p-4 md:grid-cols-4">
+        <form
+          ref={editFormRef}
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            void updateCategory();
+          }}
+          className="grid grid-cols-1 gap-3 rounded-lg border border-border bg-card p-4 md:grid-cols-4"
+        >
           <div className="space-y-1">
-            <label className="block text-xs font-bold uppercase tracking-wide text-primary">
+            <label
+              htmlFor={editNameId}
+              className="block text-xs font-bold uppercase tracking-wide text-primary"
+            >
               Category Name
             </label>
             <input
+              id={editNameId}
+              name="name"
               className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
               value={editName}
               onChange={(e) => setEditName(e.target.value)}
             />
           </div>
           <div className="space-y-1">
-            <label className="block text-xs font-bold uppercase tracking-wide text-primary">
+            <label
+              htmlFor={editSlugId}
+              className="block text-xs font-bold uppercase tracking-wide text-primary"
+            >
               Category Slug (Unique Key)
             </label>
             <input
+              id={editSlugId}
+              name="slug"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
               value={editSlug}
               onChange={(e) => setEditSlug(e.target.value)}
             />
           </div>
           <div className="space-y-1">
-            <label className="block text-xs font-bold uppercase tracking-wide text-primary">
+            <label
+              htmlFor={editSortId}
+              className="block text-xs font-bold uppercase tracking-wide text-primary"
+            >
               Sort Order (Lower First)
             </label>
             <input
+              id={editSortId}
+              name="sortOrder"
+              inputMode="numeric"
+              pattern="-?[0-9]*"
+              {...errorProps(editSortErrorId, editSortError)}
               className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
               value={editSortOrder}
               onChange={(e) => setEditSortOrder(e.target.value)}
             />
+            {editSortError && (
+              <p id={editSortErrorId} className="text-xs text-destructive">
+                {editSortError}
+              </p>
+            )}
           </div>
           <div className="flex gap-2 self-end">
             <button
-              type="button"
+              type="submit"
               className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
-              onClick={async () => {
-                try {
-                  await apiFetch(`${categoryPath(householdId)}/${editingId}`, {
-                    method: "PATCH",
-                    body: JSON.stringify({
-                      name: editName,
-                      slug: editSlug,
-                      sortOrder: Number(editSortOrder),
-                    }),
-                  });
-                  setEditingId(null);
-                  setMessage("Category updated.");
-                  setError(null);
-                  await load();
-                } catch (e) {
-                  setError(e instanceof Error ? e.message : "Failed to update category.");
-                }
-              }}
             >
               Save
             </button>
@@ -293,20 +381,24 @@ export function CategoryManager({
               Cancel
             </button>
           </div>
-        </div>
+        </form>
       )}
 
       {archiveId && (
-        <div className="space-y-2 rounded-md border border-yellow-700/50 bg-yellow-950/20 p-3">
-          <p className="text-sm text-yellow-300">
+        <div className="space-y-2 rounded-md border border-yellow-700/50 bg-yellow-100 dark:bg-yellow-950/20 p-3">
+          <p className="text-sm text-yellow-900 dark:text-yellow-300">
             This category is used by {inUseCount} active items. Select replacement before archiving.
           </p>
           <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
             <div className="space-y-1">
-              <label className="block text-xs font-bold uppercase tracking-wide text-yellow-100">
+              <label
+                htmlFor={archiveReplId}
+                className="block text-xs font-bold uppercase tracking-wide text-yellow-900 dark:text-yellow-100"
+              >
                 Replacement Category for Reassignment
               </label>
               <select
+                id={archiveReplId}
                 value={replacementId}
                 onChange={(e) => setReplacementId(e.target.value)}
                 className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"

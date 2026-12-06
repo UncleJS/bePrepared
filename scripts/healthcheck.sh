@@ -41,8 +41,8 @@
 #   --quiet, -q    Suppress stdout output; log file is always written
 #   -h, --help     Print this help and exit
 #
-#   FRONTEND_PORT  Override frontend port (default: 9999); read from .env
-#   PORT           Override API port (default: 9995); read from .env
+#   Frontend container port is fixed at 9999 (scripts/common.sh)
+#   PORT           API container port (default: 9995); read from .env
 #
 # USAGE
 #   ./scripts/healthcheck.sh           # full check, log results
@@ -62,8 +62,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-ENV_FILE="$PROJECT_ROOT/.env"
+# shellcheck source=scripts/common.sh
+source "$SCRIPT_DIR/common.sh"
 LOG_DIR="$PROJECT_ROOT/logs"
 LOG_FILE="$LOG_DIR/healthcheck.log"
 
@@ -71,8 +71,8 @@ LOG_FILE="$LOG_DIR/healthcheck.log"
 # --quiet suppresses stdout without affecting the log file. This allows cron
 # jobs to run the script silently while still recording results.
 
-FRONTEND_PORT="9999"
-API_PORT="9995"
+FRONTEND_PORT="$FRONTEND_CTR_PORT"
+API_PORT="$API_CTR_PORT"
 QUIET=false
 
 for arg in "$@"; do
@@ -107,8 +107,7 @@ if [[ -f "$ENV_FILE" ]]; then
   source "$ENV_FILE"
   set +a
 fi
-FRONTEND_PORT="${FRONTEND_PORT:-9999}"
-API_PORT="${PORT:-9995}"
+API_PORT="${PORT:-$API_CTR_PORT}"
 
 # ── Log setup ─────────────────────────────────────────────────────────────────
 # All output is buffered in LOG_LINES[] and written atomically at the end so
@@ -148,7 +147,7 @@ check_unit() {
     fail "         → The systemd unit is not active. This usually means the"
     fail "           container process exited or was never started."
     fail "           Fix: systemctl --user start $unit"
-    fail "           Logs: ./scripts/logs.sh ${unit#beprepared-}"
+    fail "           Logs: ./scripts/logs.sh $(svc_short "$unit")"
   fi
 }
 
@@ -186,8 +185,8 @@ check_podman_health() {
           fail "             $line"
         done <<< "$probe_log"
       fi
-      fail "           Fix: ./scripts/restart.sh ${container#beprepared-}"
-      fail "           Logs: ./scripts/logs.sh ${container#beprepared-}"
+      fail "           Fix: ./scripts/restart.sh $(svc_short "$container")"
+      fail "           Logs: ./scripts/logs.sh $(svc_short "$container")"
       ;;
     "")
       if podman container exists "$container" 2>/dev/null; then
@@ -195,7 +194,7 @@ check_podman_health() {
       else
         fail "  [FAIL] podman health    : $container  (container not found)"
         fail "         → The container does not exist. The image may need rebuilding."
-        fail "           Fix: ./scripts/rebuild.sh ${container#beprepared-}"
+        fail "           Fix: ./scripts/rebuild.sh $(svc_short "$container")"
       fi
       ;;
     *)
@@ -234,35 +233,44 @@ check_http_container() {
   fi
 }
 
-# Level 3b: parse the /health JSON body for the DB connectivity field.
-# Returns {"status":"ok"} on 200 when SELECT 1 succeeds; {"status":"error"}
-# on 503 when MariaDB is unreachable or returns an error.
+# Level 3b: /live says the API process answers (no database check, so a DB
+# outage doesn't restart the API). /health says the database is reachable,
+# migrated and seeded: {"status":"ok"} on 200, {"status":"error"} on 503.
+
+# GET an API path from inside the API container and print "<status> <body>".
+# wget prints no body on an error status, so /health's 503 reason would be
+# lost; bun (always present in the API image) keeps both.
+api_get() {
+  podman exec "$API_CTR" bun -e '
+    const r = await fetch(process.argv[1], { signal: AbortSignal.timeout(8000) });
+    console.log(r.status, (await r.text()).replace(/\s+/g, " "));
+  ' "http://127.0.0.1:${API_PORT}$1" 2>/dev/null || true
+}
 
 check_api_db() {
   local live ready live_status ready_status
-  live="$(podman exec beprepared-api \
+  live="$(podman exec "$API_CTR" \
     wget -qO- "http://127.0.0.1:${API_PORT}/live" 2>/dev/null || true)"
   live_status="$(echo "$live" | grep -oP '"status"\s*:\s*"\K[^"]+' || true)"
 
   if [[ "$live_status" == "ok" ]]; then
-    say "  [ok]   api /live        : SELECT 1 succeeded  (status=ok)"
-  elif [[ "$live_status" == "error" ]]; then
-    fail "  [FAIL] api /live        : DB ping failed"
-    fail "         → MariaDB may be down or credentials in .env are wrong."
-    fail "           Fix: ./scripts/restart.sh db"
+    say "  [ok]   api /live        : API process answering  (status=ok)"
   else
     fail "  [FAIL] api /live        : unexpected response"
     fail "           Raw response: ${live:-<empty>}"
     fail "           Fix: ./scripts/restart.sh api"
   fi
 
-  ready="$(podman exec beprepared-api \
-    wget -qO- "http://127.0.0.1:${API_PORT}/health" 2>/dev/null || true)"
+  ready="$(api_get /health)"
   ready_status="$(echo "$ready" | grep -oP '"status"\s*:\s*"\K[^"]+' || true)"
-  if [[ "$ready_status" == "ok" ]]; then
+  if [[ "$ready" == 200\ * && "$ready_status" == "ok" ]]; then
     say "  [ok]   api /health      : seeded and ready"
   elif echo "$ready" | grep -q 'db_not_seeded'; then
     say "  [warn] api /health      : not seeded (ok if --skip-seed)"
+  elif [[ "$ready_status" == "error" ]]; then
+    fail "  [FAIL] api /health      : database check failed"
+    fail "         → MariaDB may be down or credentials in .env are wrong."
+    fail "           Fix: ./scripts/restart.sh db"
   else
     fail "  [FAIL] api /health      : unexpected response"
     fail "           Raw response: ${ready:-<empty>}"
@@ -275,36 +283,36 @@ say "==> bePrepared healthcheck  [$RUN_TS]"
 say ""
 
 say "--- systemd units ---"
-check_unit "beprepared-pod"
-check_unit "beprepared-db"
-check_unit "beprepared-api"
-check_unit "beprepared-worker"
-check_unit "beprepared-frontend"
+check_unit "$POD_SERVICE"
+check_unit "$DB_CTR"
+check_unit "$API_CTR"
+check_unit "$WORKER_CTR"
+check_unit "$FRONTEND_CTR"
 
 say ""
 say "--- podman container health (HEALTHCHECK probes) ---"
-check_podman_health "beprepared-db" \
+check_podman_health "$DB_CTR" \
   "MariaDB healthcheck.sh failed: server may not be accepting connections or InnoDB is not yet initialised."
 
-check_podman_health "beprepared-api" \
+check_podman_health "$API_CTR" \
   "API /live probe failed: the Bun/Elysia process may have crashed or the DB connection was lost."
 
-check_podman_health "beprepared-worker" \
+check_podman_health "$WORKER_CTR" \
   "/tmp/worker.ready is missing: the worker has not completed a successful scheduler tick since startup."
 
-check_podman_health "beprepared-frontend" \
+check_podman_health "$FRONTEND_CTR" \
   "Next.js root-page probe failed: the Node.js server may have crashed or is OOM-killed."
 
 say ""
 say "--- endpoint reachability ---"
 check_api_db
 # API port is not published to the host — probe from inside the container.
-check_http_container "api/live" "beprepared-api" \
+check_http_container "api/live" "$API_CTR" \
   "http://127.0.0.1:${API_PORT}/live" "^2" \
   "The API /live endpoint did not return a 2xx status code."
 
 # Frontend is probed from inside its own container to avoid host dependencies.
-check_http_container "frontend" "beprepared-frontend" \
+check_http_container "frontend" "$FRONTEND_CTR" \
   "http://127.0.0.1:${FRONTEND_PORT}/" "^[234]" \
   "The Next.js frontend did not return a 2xx/3xx/4xx status code."
 
@@ -315,8 +323,8 @@ check_http_container "frontend" "beprepared-frontend" \
 say ""
 if [[ "$failures" -eq 0 ]]; then
   say "==> All checks passed."
-  say "    Frontend : http://localhost:${FRONTEND_PORT}"
-  say "    API docs : http://localhost:${API_PORT}/docs"
+  say "    Frontend : http://localhost:${FRONTEND_HOST_PORT}"
+  say "    API docs : http://localhost:${API_HOST_PORT}/docs"
 else
   say "==> ${failures} check(s) FAILED — see details above."
   say "    Useful commands:"

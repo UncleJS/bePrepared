@@ -5,8 +5,22 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-SRC="$PROJECT_ROOT/.env"
+# shellcheck source=scripts/common.sh
+source "$SCRIPT_DIR/common.sh"
+SRC="$ENV_FILE"
+
+for arg in "$@"; do
+  case "$arg" in
+    -h|--help)
+      echo "Usage: ./scripts/split-env.sh"
+      echo ""
+      echo "Writes .env.db, .env.api, .env.worker and .env.frontend from .env."
+      echo "An empty CORS_ORIGINS defaults to this instance's frontend URL."
+      exit 0
+      ;;
+    *) echo "Unknown argument: $arg"; exit 1 ;;
+  esac
+done
 
 if [[ ! -f "$SRC" ]]; then
   echo "ERROR: Missing $SRC"
@@ -41,17 +55,26 @@ write_file "$PROJECT_ROOT/.env.db" \
 write_file "$PROJECT_ROOT/.env.api" \
   DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD DATABASE_URL \
   PORT NODE_ENV AUTH_SECRET API_AUTH_SECRET AUTH_ENABLED \
-  AUTH_LOGIN_RATE_LIMIT_WINDOW_MS AUTH_LOGIN_RATE_LIMIT_MAX TRUST_PROXY \
+  AUTH_LOGIN_RATE_LIMIT_WINDOW_MS AUTH_LOGIN_RATE_LIMIT_MAX \
+  AUTH_LOGIN_RATE_LIMIT_IP_MAX AUTH_LOGIN_RATE_LIMIT_USER_MAX TRUST_PROXY \
+  DB_QUERY_TIMEOUT_MS DB_CONNECT_TIMEOUT_MS \
   CORS_ORIGINS ALLOW_LOCALHOST_CORS_IN_PRODUCTION SEED_ADMIN_PASSWORD
 
 write_file "$PROJECT_ROOT/.env.worker" \
   DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD DATABASE_URL \
-  NODE_ENV WORKER_INTERVAL_MS AUTH_SECRET API_AUTH_SECRET
+  NODE_ENV WORKER_INTERVAL_MS AUTH_SECRET API_AUTH_SECRET \
+  DB_QUERY_TIMEOUT_MS DB_CONNECT_TIMEOUT_MS
 
 write_file "$PROJECT_ROOT/.env.frontend" \
   PORT HOST
 
+# An empty CORS_ORIGINS defaults to this instance's frontend host port.
+warn_port_mismatch CORS_ORIGINS "$(env_get CORS_ORIGINS)" "$FRONTEND_HOST_PORT"
+if ! grep -q '^CORS_ORIGINS=' "$PROJECT_ROOT/.env.api"; then
+  echo "CORS_ORIGINS=$(default_cors_origins)" >> "$PROJECT_ROOT/.env.api"
+fi
+
 # Frontend serve defaults to 9999; ensure PORT is set for the container.
 if ! grep -q '^PORT=' "$PROJECT_ROOT/.env.frontend"; then
-  echo "PORT=9999" >> "$PROJECT_ROOT/.env.frontend"
+  echo "PORT=${FRONTEND_CTR_PORT}" >> "$PROJECT_ROOT/.env.frontend"
 fi

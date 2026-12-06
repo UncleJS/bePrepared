@@ -19,7 +19,8 @@ PodmanArgs=--security-opt=no-new-privileges
 PodmanArgs=--cap-drop=all
 PodmanArgs=--memory=512m
 
-# Liveness only. /live checks the process and a DB ping.
+# Liveness only. /live checks that the API process answers, with no DB
+# check: a DB outage must not restart the API (requests get 503 meanwhile).
 # /health stays the seeded-modules readiness check and is not used here,
 # so an unseeded database does not kill the container.
 HealthCmd=wget -qO- http://127.0.0.1:9995/live || exit 1

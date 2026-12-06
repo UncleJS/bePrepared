@@ -197,7 +197,7 @@ Applied as a full codebase sweep on 2026-03-06. All 20 API tests continued passi
 
 - [x] Localhost production installs set `ALLOW_LOCALHOST_CORS_IN_PRODUCTION=true`. Pod ports bind to `127.0.0.1`.
 - [x] `update.sh` builds images, stops API and worker, migrates, then restarts the pod.
-- [x] `GET /live` is liveness (DB ping). `GET /health` stays seeded-module readiness. Quadlet kills on `/live` only.
+- [x] `GET /live` is liveness (process only, no DB ping, so a DB outage does not restart the API). `GET /health` stays seeded-module readiness. Quadlet kills on `/live` only.
 - [x] `uninstall.sh --yes` keeps images. `backup.sh` uses `--single-transaction` and rejects an empty file.
 - [x] Prod images use `oven/bun:1.3.8-alpine`, matching CI.
 - [x] Alert status filters and inventory lots are applied before the row cap. Audit log is newest-first.

@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
+import { errorProps, focusFirstInvalid } from "@/lib/formErrors";
+import { StatusMessage } from "@/components/ui/StatusMessage";
 
 type User = {
   id: string;
@@ -48,6 +50,14 @@ function AdminUserManager({
   const [newPassword, setNewPassword] = useState("");
   const [newHouseholdId, setNewHouseholdId] = useState(households[0]?.id ?? "");
   const [newIsAdmin, setNewIsAdmin] = useState(false);
+  const [createErrors, setCreateErrors] = useState<{
+    username?: string;
+    password?: string;
+    household?: string;
+  }>({});
+  const createFormRef = useRef<HTMLFormElement>(null);
+  const editFormId = useId();
+  const fieldId = useId();
 
   async function loadUsers() {
     const rows = await apiFetch<User[]>("/users");
@@ -97,7 +107,8 @@ function AdminUserManager({
     try {
       const body: Record<string, unknown> = {
         username: editState.username,
-        email: editState.email || undefined,
+        // An emptied field removes the address.
+        email: editState.email.trim() || null,
         householdId: editState.householdId,
         isAdmin: editState.isAdmin,
       };
@@ -145,10 +156,18 @@ function AdminUserManager({
 
   async function createUser() {
     flash(null);
-    if (!newUsername.trim()) return flash("Username is required.", true);
-    if (!newPassword) return flash("Password is required.", true);
-    if (newPassword.length < 8) return flash("Password must be at least 8 characters.", true);
-    if (!newHouseholdId) return flash("Please select a household.", true);
+    const errs: { username?: string; password?: string; household?: string } = {};
+    if (!newUsername.trim()) errs.username = "Username is required.";
+    if (!newPassword) errs.password = "Password is required.";
+    else if (newPassword.length < 8) errs.password = "Password must be at least 8 characters.";
+    if (!newHouseholdId) errs.household = "Please select a household.";
+    setCreateErrors(errs);
+    const firstError = errs.username ?? errs.password ?? errs.household;
+    if (firstError) {
+      flash(firstError, true);
+      focusFirstInvalid(createFormRef.current);
+      return;
+    }
 
     try {
       await apiFetch("/users", {
@@ -165,6 +184,7 @@ function AdminUserManager({
       setNewEmail("");
       setNewPassword("");
       setNewIsAdmin(false);
+      setCreateErrors({});
       flash("User created.");
       await loadUsers();
     } catch (e) {
@@ -180,8 +200,28 @@ function AdminUserManager({
         Users (Admin)
       </h3>
 
-      {message && <p className="text-sm text-emerald-400">{message}</p>}
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      <StatusMessage
+        message={message}
+        visible
+        className="text-sm text-emerald-700 dark:text-emerald-400"
+      />
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+
+      {/* Edit form: the inline edit row's controls attach to it via the form attribute */}
+      {editingId && editState && (
+        <form
+          id={editFormId}
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            void saveEdit(editingId);
+          }}
+        />
+      )}
 
       {/* User table */}
       <div className="rounded-lg border border-border overflow-x-auto">
@@ -201,6 +241,13 @@ function AdminUserManager({
                 <tr key={user.id} className="bg-muted/30">
                   <td className="px-3 py-2">
                     <input
+                      form={editFormId}
+                      name="username"
+                      aria-label="Username"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       value={editState.username}
                       onChange={(e) => setEditState({ ...editState, username: e.target.value })}
                       className="w-full rounded border border-border bg-background px-2 py-1 text-sm"
@@ -208,6 +255,11 @@ function AdminUserManager({
                   </td>
                   <td className="px-3 py-2">
                     <input
+                      form={editFormId}
+                      name="email"
+                      type="email"
+                      aria-label="Email"
+                      autoComplete="off"
                       value={editState.email}
                       onChange={(e) => setEditState({ ...editState, email: e.target.value })}
                       placeholder="email (optional)"
@@ -216,6 +268,9 @@ function AdminUserManager({
                   </td>
                   <td className="px-3 py-2">
                     <select
+                      form={editFormId}
+                      name="householdId"
+                      aria-label="Household"
                       value={editState.householdId}
                       onChange={(e) => setEditState({ ...editState, householdId: e.target.value })}
                       className="w-full rounded border border-border bg-background px-2 py-1 text-sm"
@@ -230,6 +285,8 @@ function AdminUserManager({
                   <td className="px-3 py-2">
                     <label className="flex items-center gap-1.5 text-xs cursor-pointer">
                       <input
+                        form={editFormId}
+                        name="isAdmin"
                         type="checkbox"
                         checked={editState.isAdmin}
                         onChange={(e) => setEditState({ ...editState, isAdmin: e.target.checked })}
@@ -240,6 +297,10 @@ function AdminUserManager({
                   </td>
                   <td className="px-3 py-2 space-y-1.5">
                     <input
+                      form={editFormId}
+                      name="password"
+                      aria-label="New password"
+                      autoComplete="new-password"
                       value={editState.password}
                       onChange={(e) => setEditState({ ...editState, password: e.target.value })}
                       type="password"
@@ -248,8 +309,8 @@ function AdminUserManager({
                     />
                     <div className="flex gap-2">
                       <button
-                        type="button"
-                        onClick={() => void saveEdit(user.id)}
+                        type="submit"
+                        form={editFormId}
                         className="rounded bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground"
                       >
                         Save
@@ -311,63 +372,109 @@ function AdminUserManager({
       </div>
 
       {/* Create user form */}
-      <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-3">
+      <form
+        ref={createFormRef}
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          void createUser();
+        }}
+        className="rounded-lg border border-border bg-muted/20 p-4 space-y-3"
+      >
         <h4 className="text-xs font-semibold uppercase tracking-wide text-foreground">
           Create User
         </h4>
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-          <label className="space-y-1">
-            <span className="block text-xs font-bold uppercase tracking-wide text-primary">
-              Username *
-            </span>
-            <input
-              value={newUsername}
-              onChange={(e) => setNewUsername(e.target.value)}
-              placeholder="alice"
-              className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
-            />
-          </label>
+          <div className="space-y-1">
+            <label className="block space-y-1">
+              <span className="block text-xs font-bold uppercase tracking-wide text-primary">
+                Username <span aria-hidden="true">*</span>
+              </span>
+              <input
+                name="username"
+                required
+                autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                {...errorProps(`${fieldId}-username-error`, createErrors.username)}
+                value={newUsername}
+                onChange={(e) => setNewUsername(e.target.value)}
+                placeholder="alice"
+                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+              />
+            </label>
+            {createErrors.username && (
+              <span id={`${fieldId}-username-error`} className="block text-xs text-destructive">
+                {createErrors.username}
+              </span>
+            )}
+          </div>
           <label className="space-y-1">
             <span className="block text-xs font-bold uppercase tracking-wide text-primary">
               Email
             </span>
             <input
+              name="email"
+              type="email"
+              autoComplete="off"
               value={newEmail}
               onChange={(e) => setNewEmail(e.target.value)}
               placeholder="alice@example.com"
               className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
             />
           </label>
-          <label className="space-y-1">
-            <span className="block text-xs font-bold uppercase tracking-wide text-primary">
-              Password *
-            </span>
-            <input
-              type="password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="min 8 chars"
-              className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="block text-xs font-bold uppercase tracking-wide text-primary">
-              Household
-            </span>
-            <select
-              value={newHouseholdId}
-              onChange={(e) => setNewHouseholdId(e.target.value)}
-              className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
-            >
-              {households.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {h.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="space-y-1">
+            <label className="block space-y-1">
+              <span className="block text-xs font-bold uppercase tracking-wide text-primary">
+                Password <span aria-hidden="true">*</span>
+              </span>
+              <input
+                name="password"
+                type="password"
+                required
+                autoComplete="new-password"
+                {...errorProps(`${fieldId}-password-error`, createErrors.password)}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="min 8 chars"
+                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+              />
+            </label>
+            {createErrors.password && (
+              <span id={`${fieldId}-password-error`} className="block text-xs text-destructive">
+                {createErrors.password}
+              </span>
+            )}
+          </div>
+          <div className="space-y-1">
+            <label className="block space-y-1">
+              <span className="block text-xs font-bold uppercase tracking-wide text-primary">
+                Household
+              </span>
+              <select
+                name="householdId"
+                {...errorProps(`${fieldId}-household-error`, createErrors.household)}
+                value={newHouseholdId}
+                onChange={(e) => setNewHouseholdId(e.target.value)}
+                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+              >
+                {households.map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {createErrors.household && (
+              <span id={`${fieldId}-household-error`} className="block text-xs text-destructive">
+                {createErrors.household}
+              </span>
+            )}
+          </div>
           <label className="flex items-center gap-2 pt-5 cursor-pointer">
             <input
+              name="isAdmin"
               type="checkbox"
               checked={newIsAdmin}
               onChange={(e) => setNewIsAdmin(e.target.checked)}
@@ -377,15 +484,14 @@ function AdminUserManager({
           </label>
           <div className="flex items-end">
             <button
-              type="button"
-              onClick={() => void createUser()}
+              type="submit"
               className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground w-full"
             >
               Create User
             </button>
           </div>
         </div>
-      </div>
+      </form>
     </div>
   );
 }
@@ -398,29 +504,45 @@ function MyProfileEditor({ me }: { me: User }) {
   const [username, setUsername] = useState(me.username);
   const [currentPassword, setCurrentPassword] = useState("");
   const [password, setPassword] = useState("");
+  // Last saved sign-in details; `me` may not refresh after a save.
+  const [saved, setSaved] = useState({ username: me.username, email: me.email ?? null });
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ password?: string; currentPassword?: string }>(
+    {}
+  );
+  const formRef = useRef<HTMLFormElement>(null);
+  const fieldId = useId();
 
   async function save() {
     setMessage(null);
     setError(null);
+    const errs: { password?: string; currentPassword?: string } = {};
     if (password && password.length < 8) {
-      setError("Password must be at least 8 characters.");
-      return;
+      errs.password = "Password must be at least 8 characters.";
     }
-    if (password && !currentPassword) {
-      setError("Current password is required to set a new password.");
+    // An emptied email field removes the address (sent as null).
+    const emailChanged = (email.trim() || null) !== (saved.email?.trim() || null);
+    // The API asks for the current password before it changes any sign-in
+    // detail: username, email or password.
+    const credentialsChanged =
+      Boolean(password) || username.trim() !== saved.username || emailChanged;
+    if (credentialsChanged && !currentPassword) {
+      errs.currentPassword =
+        "Enter your current password to change your username, email or password.";
+    }
+    setFieldErrors(errs);
+    const firstError = errs.password ?? errs.currentPassword;
+    if (firstError) {
+      setError(firstError);
+      focusFirstInvalid(formRef.current);
       return;
     }
     try {
-      const body: Record<string, unknown> = {
-        email: email.trim() || undefined,
-        username: username.trim(),
-      };
-      if (password) {
-        body.password = password;
-        body.currentPassword = currentPassword;
-      }
+      const body: Record<string, unknown> = { username: username.trim() };
+      if (emailChanged) body.email = email.trim() || null;
+      if (password) body.password = password;
+      if (credentialsChanged) body.currentPassword = currentPassword;
 
       const updated = await apiFetch<{
         token?: string;
@@ -442,6 +564,7 @@ function MyProfileEditor({ me }: { me: User }) {
           isAdmin: updated.isAdmin,
         });
       }
+      setSaved({ username: updated.username, email: updated.email ?? null });
       setPassword("");
       setCurrentPassword("");
       setMessage("Profile updated.");
@@ -451,7 +574,15 @@ function MyProfileEditor({ me }: { me: User }) {
   }
 
   return (
-    <div className="rounded-lg border border-border bg-card p-4 space-y-4">
+    <form
+      ref={formRef}
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+      className="rounded-lg border border-border bg-card p-4 space-y-4"
+    >
       <h3 className="text-sm font-semibold uppercase tracking-wide text-foreground">My Profile</h3>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <label className="space-y-1">
@@ -459,6 +590,11 @@ function MyProfileEditor({ me }: { me: User }) {
             Username
           </span>
           <input
+            name="username"
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
@@ -469,48 +605,77 @@ function MyProfileEditor({ me }: { me: User }) {
             Email
           </span>
           <input
+            name="email"
+            type="email"
+            autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="optional"
             className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
           />
         </label>
-        <label className="space-y-1">
-          <span className="block text-xs font-bold uppercase tracking-wide text-primary">
-            Current Password
-          </span>
-          <input
-            type="password"
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            autoComplete="current-password"
-            placeholder="required when changing password"
-            className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
-          />
-        </label>
-        <label className="space-y-1">
-          <span className="block text-xs font-bold uppercase tracking-wide text-primary">
-            New Password
-          </span>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="leave blank to keep current"
-            className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
-          />
-        </label>
+        <div className="space-y-1">
+          <label className="block space-y-1">
+            <span className="block text-xs font-bold uppercase tracking-wide text-primary">
+              Current Password
+            </span>
+            <input
+              name="currentPassword"
+              type="password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              autoComplete="current-password"
+              {...errorProps(`${fieldId}-current-error`, fieldErrors.currentPassword)}
+              placeholder="required to change username, email or password"
+              className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
+            />
+          </label>
+          {fieldErrors.currentPassword && (
+            <span id={`${fieldId}-current-error`} className="block text-xs text-destructive">
+              {fieldErrors.currentPassword}
+            </span>
+          )}
+        </div>
+        <div className="space-y-1">
+          <label className="block space-y-1">
+            <span className="block text-xs font-bold uppercase tracking-wide text-primary">
+              New Password
+            </span>
+            <input
+              name="password"
+              type="password"
+              autoComplete="new-password"
+              {...errorProps(`${fieldId}-password-error`, fieldErrors.password)}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="leave blank to keep current"
+              className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
+            />
+          </label>
+          {fieldErrors.password && (
+            <span id={`${fieldId}-password-error`} className="block text-xs text-destructive">
+              {fieldErrors.password}
+            </span>
+          )}
+        </div>
       </div>
       <button
-        type="button"
-        onClick={() => void save()}
+        type="submit"
         className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
       >
         Save Profile
       </button>
-      {message && <p className="text-sm text-emerald-400">{message}</p>}
-      {error && <p className="text-sm text-destructive">{error}</p>}
-    </div>
+      <StatusMessage
+        message={message}
+        visible
+        className="text-sm text-emerald-700 dark:text-emerald-400"
+      />
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+    </form>
   );
 }
 

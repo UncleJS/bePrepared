@@ -1,4 +1,5 @@
 import { useId, type Dispatch, type SetStateAction } from "react";
+import { errorProps } from "@/lib/formErrors";
 import type { EquipmentCategory, EquipmentForm } from "./types";
 import { DateOnlyInput } from "@/components/ui/date-only-input";
 
@@ -6,10 +7,13 @@ export function EquipmentFormFields({
   form,
   setForm,
   categories,
+  nameError,
 }: {
   form: EquipmentForm;
   setForm: Dispatch<SetStateAction<EquipmentForm>>;
   categories: EquipmentCategory[];
+  /** Validation message for the name field; shown only after a submit attempt. */
+  nameError?: string | null;
 }) {
   const fieldId = useId();
   return (
@@ -19,14 +23,22 @@ export function EquipmentFormFields({
           htmlFor={`${fieldId}-name`}
           className="block text-xs font-bold uppercase tracking-wide text-primary"
         >
-          Equipment Name *
+          Equipment Name <span aria-hidden="true">*</span>
         </label>
         <input
           id={`${fieldId}-name`}
+          name="name"
+          required
+          {...errorProps(`${fieldId}-name-error`, nameError)}
           className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
           value={form.name}
           onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
         />
+        {nameError && (
+          <p id={`${fieldId}-name-error`} className="text-xs text-destructive">
+            {nameError}
+          </p>
+        )}
       </div>
 
       <div className="space-y-1">

@@ -12,7 +12,7 @@
 
 [Unit]
 Description=bePrepared dev container (Bun workspace)
-After=beprepared-dev-pod.service beprepared-dev-db.service
+After=beprepared-dev-pod-pod.service beprepared-dev-db.service
 
 [Container]
 Image=localhost/beprepared-dev:latest
@@ -20,6 +20,9 @@ Pod=beprepared-dev-pod.pod
 ContainerName=beprepared-dev
 
 EnvironmentFile=%%REPO_DIR%%/.env
+# Browser-facing URLs for the dev stack (override .env; host ports from scripts/common.sh)
+Environment=VITE_API_URL=http://localhost:@DEV_API_HOST_PORT@
+Environment=CORS_ORIGINS=http://localhost:@DEV_FRONTEND_HOST_PORT@
 
 [Service]
 Restart=on-failure

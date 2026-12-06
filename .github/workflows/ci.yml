@@ -6,12 +6,14 @@ on:
     branches:
       - main
 
+# Runners are pinned: ubuntu-latest moved to 26.04, which Playwright does
+# not support yet (chromium install fails).
 jobs:
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -41,7 +43,7 @@ jobs:
 
   e2e:
     needs: checks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -49,7 +51,7 @@ jobs:
         shard: [1, 2]
     services:
       mariadb:
-        image: mariadb:11.4
+        image: mariadb:12.3
         env:
           MARIADB_DATABASE: beprepared_e2e
           MARIADB_USER: beprepared
@@ -79,7 +81,7 @@ jobs:
       AUTH_ENABLED: true
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -103,7 +105,7 @@ jobs:
 
       - name: Upload shard blob report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: blob-report-${{ matrix.shard }}
           path: e2e/blob-report
@@ -111,7 +113,7 @@ jobs:
 
       - name: Upload shard test results
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-results-${{ matrix.shard }}
           path: e2e/test-results
@@ -120,10 +122,10 @@ jobs:
   e2e-report:
     needs: e2e
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -135,7 +137,7 @@ jobs:
 
       - name: Download blob reports
         id: download-blobs
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: blob-report-*
           path: e2e/blob-report
@@ -147,17 +149,17 @@ jobs:
 
       - name: Upload merged Playwright report
         if: steps.download-blobs.outputs.download-path != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-report
           path: e2e/playwright-report
           if-no-files-found: ignore
 
   container-images:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Podman
         run: |

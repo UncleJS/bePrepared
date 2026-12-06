@@ -524,10 +524,13 @@ describe("authz over HTTP", () => {
     updateAffectedRows = 0;
 
     const res = await app.handle(
-      new Request(`http://localhost/alerts/${HOUSEHOLD}/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/resolve`, {
-        method: "PATCH",
-        headers: { authorization: `Bearer ${bearerFor(user)}` },
-      })
+      new Request(
+        `http://localhost/alerts/${HOUSEHOLD}/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/resolve`,
+        {
+          method: "PATCH",
+          headers: { authorization: `Bearer ${bearerFor(user)}` },
+        }
+      )
     );
     expect(res.status).toBe(404);
   });

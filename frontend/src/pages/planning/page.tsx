@@ -77,12 +77,13 @@ export default function PlanningPage() {
                   <Users size={13} /> {data.effectivePeople} people
                 </span>
                 <span className="flex items-center gap-1">
-                  <Droplets size={13} className="text-blue-400" /> {data.effectiveWaterLPPD} L/p/day
-                  ({litersToGallons(data.effectiveWaterLPPD).toFixed(2)} gal/p/day)
+                  <Droplets size={13} className="text-blue-700 dark:text-blue-400" />{" "}
+                  {data.effectiveWaterLPPD} L/p/day (
+                  {litersToGallons(data.effectiveWaterLPPD).toFixed(2)} gal/p/day)
                 </span>
                 <span className="flex items-center gap-1">
-                  <Flame size={13} className="text-orange-400" /> {data.effectiveCaloriesKcalPPD}{" "}
-                  kcal/p/day
+                  <Flame size={13} className="text-orange-700 dark:text-orange-400" />{" "}
+                  {data.effectiveCaloriesKcalPPD} kcal/p/day
                 </span>
               </div>
               {data.horizons && Object.keys(data.horizons).length > 0 ? (
@@ -97,7 +98,7 @@ export default function PlanningPage() {
                       </p>
                       <div>
                         <p className="text-xs text-foreground flex items-center gap-1">
-                          <Droplets size={11} className="text-blue-400" /> Water
+                          <Droplets size={11} className="text-blue-700 dark:text-blue-400" /> Water
                         </p>
                         <p className="text-lg font-bold">{h.waterLiters.toLocaleString()} L</p>
                         <p className="text-xs text-foreground">
@@ -106,7 +107,8 @@ export default function PlanningPage() {
                       </div>
                       <div>
                         <p className="text-xs text-foreground flex items-center gap-1">
-                          <Flame size={11} className="text-orange-400" /> Calories
+                          <Flame size={11} className="text-orange-700 dark:text-orange-400" />{" "}
+                          Calories
                         </p>
                         <p className="text-lg font-bold">{h.caloriesKcal.toLocaleString()} kcal</p>
                       </div>

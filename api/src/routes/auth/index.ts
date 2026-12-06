@@ -3,116 +3,84 @@ import { db } from "../../db/client";
 import { users } from "../../db/schema";
 import { eq, isNull, and } from "drizzle-orm";
 import { issueApiToken } from "../../lib/authToken";
+import { resolveApiAuthSecret } from "../../lib/authSecret";
+import { LoginLimiter, envNumber, resolveClientIp } from "../../lib/loginLimiter";
+import { verifyAgainstDummy, verifyPassword } from "../../lib/password";
 
-const LOGIN_WINDOW_MS = Number(process.env.AUTH_LOGIN_RATE_LIMIT_WINDOW_MS ?? 60_000);
-const LOGIN_MAX_ATTEMPTS = Number(process.env.AUTH_LOGIN_RATE_LIMIT_MAX ?? 5);
+// Limits are described in lib/loginLimiter.ts. AUTH_LOGIN_RATE_LIMIT_MAX is the
+// per client-IP + username limit; the IP and username-wide limits are looser.
+const loginLimiter = new LoginLimiter({
+  windowMs: envNumber("AUTH_LOGIN_RATE_LIMIT_WINDOW_MS", 60_000),
+  pairMax: envNumber("AUTH_LOGIN_RATE_LIMIT_MAX", 5),
+  ipMax: envNumber("AUTH_LOGIN_RATE_LIMIT_IP_MAX", 50),
+  userMax: envNumber("AUTH_LOGIN_RATE_LIMIT_USER_MAX", 100),
+  knownGoodTtlMs: 30 * 24 * 60 * 60 * 1000,
+});
 
-type LoginWindow = {
-  count: number;
-  resetAt: number;
-};
-
-const loginAttempts = new Map<string, LoginWindow>();
-
-// Periodically evict expired login-attempt windows so the Map doesn't grow
-// unbounded. The interval is unref'd so it won't prevent the process from
-// exiting cleanly during tests or graceful shutdown.
+// Periodically evict expired windows so the maps don't grow unbounded. The
+// interval is unref'd so it won't keep the process alive in tests or shutdown.
 const LOGIN_CLEANUP_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, entry] of loginAttempts) {
-    if (entry.resetAt <= now) loginAttempts.delete(key);
-  }
-}, LOGIN_CLEANUP_INTERVAL_MS).unref();
+setInterval(() => loginLimiter.prune(), LOGIN_CLEANUP_INTERVAL_MS).unref();
 
-function resolveTrustedClientIp(request: Request): string | null {
-  if (process.env.TRUST_PROXY !== "true") return null;
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  return realIp || null;
-}
-
-function loginAttemptKey(request: Request, username: string): string {
-  const user = username.trim().toLowerCase();
-  const ip = resolveTrustedClientIp(request);
-  return ip ? `${ip}:${user}` : user;
+// Behind a reverse proxy with TRUST_PROXY=false every client has the proxy's
+// address, so the per-IP login limits lump all users together. Say so once.
+let proxyWarningShown = false;
+function warnIfProxyNotTrusted(request: Request): void {
+  if (proxyWarningShown || process.env.TRUST_PROXY === "true") return;
+  if (!request.headers.has("x-forwarded-for") && !request.headers.has("x-real-ip")) return;
+  proxyWarningShown = true;
+  console.warn(
+    "[auth] login requests carry X-Forwarded-For but TRUST_PROXY is not true: " +
+      "all clients share one address for the login rate limits. Set TRUST_PROXY=true " +
+      "if exactly one reverse proxy sits in front of the API."
+  );
 }
 
 export function clearLoginAttempts(): void {
-  loginAttempts.clear();
-}
-
-function isRateLimited(key: string): boolean {
-  const now = Date.now();
-  const entry = loginAttempts.get(key);
-  if (!entry) return false;
-  if (entry.resetAt <= now) {
-    loginAttempts.delete(key);
-    return false;
-  }
-  return entry.count >= LOGIN_MAX_ATTEMPTS;
-}
-
-function recordFailedAttempt(key: string): void {
-  const now = Date.now();
-  const entry = loginAttempts.get(key);
-  if (!entry || entry.resetAt <= now) {
-    loginAttempts.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
-    return;
-  }
-  entry.count += 1;
-  loginAttempts.set(key, entry);
-}
-
-function clearAttemptWindow(key: string): void {
-  loginAttempts.delete(key);
-}
-
-// Minimal bcrypt-compatible check using the same library the frontend uses.
-// We use bcryptjs on both sides so hashes are interoperable.
-// At runtime we import dynamically to keep the API's Bun bundle clean.
-async function verifyPassword(plain: string, hash: string): Promise<boolean> {
-  const { compare } = (await import("bcryptjs")) as typeof import("bcryptjs");
-  return compare(plain, hash);
+  loginLimiter.clear();
 }
 
 export const authRoute = new Elysia({ prefix: "/auth", tags: ["auth"] }).post(
   "/login",
-  async ({ body, request, set }) => {
-    const attemptKey = loginAttemptKey(request, body.username);
-    if (isRateLimited(attemptKey)) {
-      set.status = 429;
-      return { error: "Too many login attempts. Try again shortly." };
-    }
-
-    const secret = process.env.API_AUTH_SECRET ?? process.env.AUTH_SECRET;
+  async ({ body, request, server, set }) => {
+    const secret = resolveApiAuthSecret();
     if (!secret) {
       set.status = 500;
       return { error: "Server auth secret is not configured" };
     }
 
-    const user = await db.query.users.findFirst({
-      where: and(eq(users.username, body.username), isNull(users.archivedAtUTC)),
+    const username = body.username.trim();
+    warnIfProxyNotTrusted(request);
+    const ip = resolveClientIp(request, {
+      trustProxy: process.env.TRUST_PROXY === "true",
+      socketIp: server?.requestIP(request)?.address ?? null,
     });
 
-    if (!user) {
-      recordFailedAttempt(attemptKey);
+    // Reserve the attempt before the slow bcrypt check (see loginLimiter.ts).
+    const reservation = loginLimiter.reserve(ip, username);
+    if (!reservation.ok) {
+      set.status = 429;
+      set.headers["retry-after"] = String(Math.max(1, Math.ceil(reservation.retryAfterMs / 1000)));
+      return { error: "Too many login attempts. Try again shortly." };
+    }
+
+    const user = username
+      ? await db.query.users.findFirst({
+          where: and(eq(users.username, username), isNull(users.archivedAtUTC)),
+        })
+      : undefined;
+
+    // Unknown and archived users run a dummy bcrypt check so they take as long
+    // as a wrong password and get the same generic 401.
+    const ok = user
+      ? await verifyPassword(body.password, user.passwordHash)
+      : await verifyAgainstDummy(body.password);
+    if (!user || !ok) {
       set.status = 401;
       return { error: "Invalid credentials" };
     }
 
-    const ok = await verifyPassword(body.password, user.passwordHash);
-    if (!ok) {
-      recordFailedAttempt(attemptKey);
-      set.status = 401;
-      return { error: "Invalid credentials" };
-    }
-
-    clearAttemptWindow(attemptKey);
+    loginLimiter.succeed(reservation);
 
     const token = issueApiToken(
       {

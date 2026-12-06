@@ -5,8 +5,14 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-ENV_FILE="$PROJECT_ROOT/.env"
+# shellcheck source=scripts/common.sh
+source "$SCRIPT_DIR/common.sh"
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  echo "Usage: ./scripts/backup.sh [output-dir]"
+  echo "Dumps the prod database to <output-dir>/ (default: backups/) as .sql.gz."
+  echo "Env: JOB=<slug> backs up that parallel instance."
+  exit 0
+fi
 OUT_DIR="${1:-$PROJECT_ROOT/backups}"
 
 if [[ ! -f "$ENV_FILE" ]]; then
@@ -22,7 +28,7 @@ mkdir -p "$OUT_DIR"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 OUT_FILE="$OUT_DIR/backup-${STAMP}.sql.gz"
 
-podman exec beprepared-db mariadb-dump \
+podman exec "$DB_CTR" mariadb-dump \
   --single-transaction --quick \
   -u "$DB_USER" -p"$DB_PASSWORD" "$DB_NAME" | gzip > "$OUT_FILE"
 

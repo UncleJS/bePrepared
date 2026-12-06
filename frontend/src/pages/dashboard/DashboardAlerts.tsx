@@ -78,21 +78,21 @@ export default function DashboardAlerts({ householdId }: { householdId: string }
             <StatCard
               label="Overdue"
               value={overdue}
-              icon={<AlertTriangle size={18} className="text-yellow-400" />}
+              icon={<AlertTriangle size={18} className="text-yellow-800 dark:text-yellow-400" />}
               highlight={overdue > 0}
               highlightClass="border-yellow-600/60"
             />
             <StatCard
               label="Due"
               value={due}
-              icon={<AlertTriangle size={18} className="text-yellow-400" />}
+              icon={<AlertTriangle size={18} className="text-yellow-800 dark:text-yellow-400" />}
               highlight={due > 0}
               highlightClass="border-yellow-600/60"
             />
             <StatCard
               label="Upcoming"
               value={upcoming}
-              icon={<AlertTriangle size={18} className="text-yellow-400" />}
+              icon={<AlertTriangle size={18} className="text-yellow-800 dark:text-yellow-400" />}
             />
           </div>
 
@@ -112,11 +112,14 @@ export default function DashboardAlerts({ householdId }: { householdId: string }
                       a.severity === "overdue"
                         ? "border-destructive/50 bg-destructive/10"
                         : a.severity === "due"
-                          ? "border-yellow-600/40 bg-yellow-900/20"
+                          ? "border-yellow-600/40 bg-yellow-100 dark:bg-yellow-900/20"
                           : "border-border bg-card"
                     }`}
                   >
-                    <AlertTriangle size={15} className="shrink-0 mt-0.5 text-yellow-400" />
+                    <AlertTriangle
+                      size={15}
+                      className="shrink-0 mt-0.5 text-yellow-800 dark:text-yellow-400"
+                    />
                     <div className="flex-1 min-w-0">
                       <p className="font-medium">{a.title}</p>
                       {a.detail && <p className="text-xs text-foreground mt-0.5">{a.detail}</p>}
@@ -126,7 +129,7 @@ export default function DashboardAlerts({ householdId }: { householdId: string }
                             a.severity === "overdue"
                               ? "text-destructive font-medium"
                               : a.severity === "due"
-                                ? "text-yellow-400 font-medium"
+                                ? "text-yellow-800 dark:text-yellow-400 font-medium"
                                 : ""
                           }
                         >

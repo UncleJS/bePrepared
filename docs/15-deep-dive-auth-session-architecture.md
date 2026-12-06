@@ -89,7 +89,7 @@ flowchart LR
   - `logout()` clears `localStorage` entries and resets context state
   - On mount, hydrates state from `localStorage` (persistent across tab reloads)
 - **API client utility**: `frontend/src/lib/api.ts`
-  - Reads `VITE_API_URL` env var (default `http://localhost:9996`) as the API base URL
+  - Reads `VITE_API_URL` env var (default `http://localhost:10093`) as the API base URL
   - Attaches `Authorization: Bearer <token>` header on all authenticated requests
   - All app calls go directly to the API — no proxy intermediary
 - **Page protection**: React Router route guards in `frontend/src/router.tsx`

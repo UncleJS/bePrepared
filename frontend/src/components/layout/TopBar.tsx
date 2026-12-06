@@ -3,6 +3,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useActiveHouseholdId } from "@/lib/useActiveHouseholdId";
 import { AlertBadge } from "./AlertBadge";
 import { UserMenu } from "./UserMenu";
+import { ThemeToggle } from "./ThemeToggle";
 import { HouseholdSwitcher } from "./HouseholdSwitcher";
 
 export function TopBar({ onOpenNav }: { onOpenNav: () => void }) {
@@ -27,6 +28,7 @@ export function TopBar({ onOpenNav }: { onOpenNav: () => void }) {
         <HouseholdSwitcher sessionHouseholdId={user.householdId} isAdmin={user.isAdmin} />
       ) : null}
       {householdId ? <AlertBadge /> : null}
+      <ThemeToggle />
       <UserMenu name={user?.username} />
     </header>
   );

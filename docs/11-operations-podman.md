@@ -16,6 +16,7 @@
 5. [Logs](#5-logs)
 6. [Database Operations](#6-database-operations)
 7. [Updates and Rebuilds](#7-updates-and-rebuilds)
+   - [MariaDB version upgrades](#mariadb-version-upgrades)
 8. [Backup and Restore](#8-backup-and-restore)
 9. [Environment Variables Reference](#9-environment-variables-reference)
 10. [Troubleshooting](#10-troubleshooting)
@@ -106,11 +107,14 @@ All unit files live in `deploy/quadlet/`. After copying to `~/.config/containers
 ```ini
 [Pod]
 PodName=beprepared
-PublishPort=127.0.0.1:9999:9999
+PublishPort=127.0.0.1:@FRONTEND_HOST_PORT@:9999
+PublishPort=127.0.0.1:@API_HOST_PORT@:9995
 
 [Install]
 WantedBy=default.target
 ```
+
+The `@FRONTEND_HOST_PORT@` and `@API_HOST_PORT@` placeholders are filled in by `scripts/install.sh` from `scripts/common.sh` (main install: `127.0.0.1:10090` for the frontend, `127.0.0.1:10091` for the API; registered range 10090–10099). With `JOB=<slug> PORT_OFFSET=<n>` every host port is shifted by `n` for a parallel instance. MariaDB (3306) is never published.
 
 ### `beprepared-db.container`
 
@@ -120,10 +124,11 @@ Description=bePrepared MariaDB
 After=beprepared-pod.service
 
 [Container]
-Image=docker.io/library/mariadb:11.4
+Image=docker.io/library/mariadb:12.3
 Pod=beprepared.pod
 ContainerName=beprepared-db
 EnvironmentFile=%%REPO_DIR%%/.env.db
+Environment=MARIADB_AUTO_UPGRADE=1
 Volume=beprepared-db.volume:/var/lib/mysql:Z
 Environment=MARIADB_ROOT_PASSWORD=${DB_ROOT_PASSWORD}
 Environment=MARIADB_DATABASE=${DB_NAME}
@@ -364,6 +369,39 @@ podman exec -it beprepared-api bun run db:migrate
 
 Images are tagged `:latest` locally — no registry required.
 
+### MariaDB version upgrades
+
+The MariaDB image is pinned once, as `DB_IMAGE` in `scripts/common.sh` (currently `docker.io/library/mariadb:12.3`, the LTS release). When `update.sh` or `install.sh` copies the Quadlet units, it rewrites their MariaDB `Image=` line to that value. To move to a new version, change `DB_IMAGE`, commit, and run `./scripts/update.sh` on the server. When the database runs a different image (from `podman inspect` of `beprepared-db`, or the installed unit if the container doesn't exist), `update.sh`:
+
+1. Stops with an error if `beprepared-db` isn't running, because it can't back up a stopped database.
+2. Runs `./scripts/backup.sh`, which writes `backups/backup-<stamp>.sql.gz` from the old version.
+3. Pulls the new image.
+4. Restarts the stack. On its first start, the new version upgrades the data directory itself (`MARIADB_AUTO_UPGRADE=1` in the unit). It saves the system tables as `system_mysql_backup_<old-version>.sql.zst` in the volume first, then runs `mariadb-upgrade`.
+5. Runs the migrations and status checks, then removes the old image if no other container uses it.
+
+```mermaid
+flowchart LR
+  A[DB_IMAGE changed] --> B{beprepared-db running?}
+  B -- no --> X[Stop: start the stack, rerun with --skip-pull]
+  B -- yes --> C[backup.sh] --> D[podman pull] --> E[Restart: mariadb-upgrade] --> F[Migrate + status] --> G[Remove old image]
+```
+
+**First deploy of this change (11.4 → 12.3).** The `update.sh` already on the server predates the backup step, so pull by hand and let the new script run:
+
+```bash
+git pull
+./scripts/update.sh --skip-pull
+```
+
+Check the result:
+
+```bash
+podman exec beprepared-db mariadb --version
+podman logs beprepared-db 2>&1 | grep -E "upgrade|Backing up"
+```
+
+**Rollback.** An upgraded data directory can't be opened by the older version. To go back, set `DB_IMAGE` to the old image, stop the stack, remove the `beprepared-db` volume (this deletes the upgraded data), run `./scripts/install.sh` and `./scripts/start.sh`, then `./scripts/restore.sh backups/backup-<stamp>.sql.gz` with the backup taken before the upgrade. Changes made after the upgrade are lost.
+
 ---
 
 ## 8. Backup and Restore
@@ -372,7 +410,7 @@ Images are tagged `:latest` locally — no registry required.
 
 ### TLS
 
-Prod Quadlets publish the API and frontend as plain HTTP for a localhost household install. Do not expose ports 9995 or 9999 on a LAN or the internet without an external TLS reverse proxy. This repository does not terminate TLS.
+Prod Quadlets publish the API and frontend as plain HTTP for a localhost household install. Do not expose ports 10091 or 10090 on a LAN or the internet without an external TLS reverse proxy. This repository does not terminate TLS.
 
 ### Backup (MariaDB dump)
 
@@ -461,23 +499,23 @@ Record for each drill:
 
 Copy `.env.example` to `.env` and fill in values. `scripts/split-env.sh` (run by install/update) writes `.env.db`, `.env.api`, `.env.worker`, and `.env.frontend` from that file — edit only `.env`.
 
-| Variable                             | Required | Default                 | Notes                                                    |
-| ------------------------------------ | -------- | ----------------------- | -------------------------------------------------------- |
-| `DB_HOST`                            | yes      | `127.0.0.1`             | Inside pod: use `127.0.0.1` (shared pod network)         |
-| `DB_PORT`                            | no       | `3306`                  |                                                          |
-| `DB_NAME`                            | yes      | `beprepared`            |                                                          |
-| `DB_USER`                            | yes      | —                       |                                                          |
-| `DB_PASSWORD`                        | yes      | —                       |                                                          |
-| `DB_ROOT_PASSWORD`                   | yes      | —                       | MariaDB container only                                   |
-| `DATABASE_URL`                       | yes      | —                       | `mysql://user:pass@host:3306/dbname`                     |
-| `PORT`                               | no       | `9995`                  | API listen port (internal)                               |
-| `VITE_API_URL`                       | yes      | `http://localhost:9995` | Browser API base URL (baked at Vite build time)          |
-| `CORS_ORIGINS`                       | yes      | `http://localhost:9999` | Comma-separated allowed browser origins                  |
-| `ALLOW_LOCALHOST_CORS_IN_PRODUCTION` | no       | `true`                  | Localhost install default; set false for a public origin |
-| `AUTH_SECRET`                        | yes      | —                       | Random secret for JWT signing; `openssl rand -base64 32` |
-| `AUTH_ENABLED`                       | no       | `true`                  | Set `false` only for local dev (never in production)     |
-| `WORKER_INTERVAL_MS`                 | no       | `900000`                | Alert worker interval (ms); default 15 min; max ~6 hours |
-| `NODE_ENV`                           | no       | `production`            |                                                          |
+| Variable                             | Required | Default                  | Notes                                                                     |
+| ------------------------------------ | -------- | ------------------------ | ------------------------------------------------------------------------- |
+| `DB_HOST`                            | yes      | `127.0.0.1`              | Inside pod: use `127.0.0.1` (shared pod network)                          |
+| `DB_PORT`                            | no       | `3306`                   |                                                                           |
+| `DB_NAME`                            | yes      | `beprepared`             |                                                                           |
+| `DB_USER`                            | yes      | —                        |                                                                           |
+| `DB_PASSWORD`                        | yes      | —                        |                                                                           |
+| `DB_ROOT_PASSWORD`                   | yes      | —                        | MariaDB container only                                                    |
+| `DATABASE_URL`                       | yes      | —                        | `mysql://user:pass@host:3306/dbname`                                      |
+| `PORT`                               | no       | `9995`                   | API listen port (internal)                                                |
+| `VITE_API_URL`                       | no       | `http://localhost:10091` | Browser API base URL (baked at Vite build time); empty = instance default |
+| `CORS_ORIGINS`                       | no       | `http://localhost:10090` | Comma-separated allowed browser origins; empty = instance default         |
+| `ALLOW_LOCALHOST_CORS_IN_PRODUCTION` | no       | `true`                   | Localhost install default; set false for a public origin                  |
+| `AUTH_SECRET`                        | yes      | —                        | Random secret for JWT signing; `openssl rand -base64 32`                  |
+| `AUTH_ENABLED`                       | no       | `true`                   | Set `false` only for local dev (never in production)                      |
+| `WORKER_INTERVAL_MS`                 | no       | `900000`                 | Alert worker interval (ms); default 15 min; max ~6 hours                  |
+| `NODE_ENV`                           | no       | `production`             |                                                                           |
 
 ---
 
@@ -525,13 +563,14 @@ journalctl --user -u beprepared-db -n 30
 systemctl --user restart beprepared-api
 ```
 
-### Port 9999 already in use
+### Port 10090 already in use
 
 ```bash
 # Find conflicting process
-ss -tlnp | grep 9999
-# Edit .env to change the published port, then reload
-systemctl --user daemon-reload && systemctl --user restart beprepared-pod
+ss -tlnp | grep 10090
+# Host ports are set in scripts/common.sh; run a second copy on shifted ports with
+# JOB=<slug> PORT_OFFSET=<n> ./scripts/install.sh, or free the port and restart
+./scripts/restart.sh
 ```
 
 ### Quadlet units not found by systemd

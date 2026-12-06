@@ -20,7 +20,7 @@ export function computeAlertSeverity(
 
   if (graceDays > 0) {
     const graceEnd = new Date(dueAtUTC);
-    graceEnd.setDate(graceEnd.getDate() + graceDays);
+    graceEnd.setUTCDate(graceEnd.getUTCDate() + graceDays);
     if (now <= graceEnd.toISOString().slice(0, 10)) return "due";
   }
 

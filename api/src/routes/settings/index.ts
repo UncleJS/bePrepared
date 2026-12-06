@@ -5,10 +5,48 @@ import { eq, and, isNull, desc } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { requireAuth, requireHouseholdScope } from "../../lib/routeAuth";
 import { DEFAULT_LIST_LIMIT, markTruncated } from "../../lib/listLimits";
+import {
+  DECIMAL_10_4_MAX,
+  decimalFieldsError,
+  rejectNulBytes,
+  trimNameFields,
+} from "../_shared/validation";
 
 const scenarioParamSchema = t.Union([t.Literal("shelter_in_place"), t.Literal("evacuation")]);
 
+// value_decimal is DECIMAL(10,4) and value_int is INT in every policy table.
+const policyValueBody = t.Object({
+  unit: t.String({ minLength: 1, maxLength: 50 }),
+  valueDecimal: t.Optional(t.Number({ minimum: 0, maximum: DECIMAL_10_4_MAX })),
+  valueInt: t.Optional(t.Integer({ minimum: 0, maximum: 1000000000 })),
+});
+
+/**
+ * Overrides may only exist for keys that have a system default; anything else
+ * (typos, injection probes) is a 404. Returns the error body, or null when the
+ * key is known. Also rejects valueDecimal with more than 4 decimal places.
+ */
+async function policyInputError(
+  key: string,
+  valueDecimal: number | undefined,
+  set: { status?: number | string }
+): Promise<{ error: string } | null> {
+  const known = await db.query.policyDefaults.findFirst({ where: eq(policyDefaults.key, key) });
+  if (!known) {
+    set.status = 404;
+    return { error: "Unknown policy key" };
+  }
+  const decimalError = decimalFieldsError({ valueDecimal: [valueDecimal, 10, 4] });
+  if (decimalError) {
+    set.status = 400;
+    return { error: decimalError };
+  }
+  return null;
+}
+
 export const settingsRoute = new Elysia({ prefix: "/settings", tags: ["settings"] })
+  .onTransform(trimNameFields)
+  .onBeforeHandle(rejectNulBytes)
 
   // System defaults (read-only for UI, writable for admin)
   .get(
@@ -44,6 +82,8 @@ export const settingsRoute = new Elysia({ prefix: "/settings", tags: ["settings"
     async ({ request, set, params, body }) => {
       const claims = await requireHouseholdScope(request, set, params.householdId);
       if (!claims) return { error: "Forbidden" };
+      const inputError = await policyInputError(params.key, body.valueDecimal, set);
+      if (inputError) return inputError;
 
       const id = await db.transaction(async (tx) => {
         const existingRows = await tx
@@ -96,11 +136,7 @@ export const settingsRoute = new Elysia({ prefix: "/settings", tags: ["settings"
         householdId: t.String({ minLength: 1, maxLength: 36 }),
         key: t.String({ minLength: 1, maxLength: 100 }),
       }),
-      body: t.Object({
-        unit: t.String({ minLength: 1, maxLength: 50 }),
-        valueDecimal: t.Optional(t.Number({ minimum: 0, maximum: 1000000000 })),
-        valueInt: t.Optional(t.Number({ minimum: 0, maximum: 1000000000 })),
-      }),
+      body: policyValueBody,
       detail: { summary: "Upsert a household-level policy override (archived-trail)" },
     }
   )
@@ -110,7 +146,10 @@ export const settingsRoute = new Elysia({ prefix: "/settings", tags: ["settings"
     async ({ request, set, params }) => {
       const claims = await requireHouseholdScope(request, set, params.householdId);
       if (!claims) return { error: "Forbidden" };
+      const inputError = await policyInputError(params.key, undefined, set);
+      if (inputError) return inputError;
 
+      // Resetting a known key with no active override is a no-op, still 200.
       await db
         .update(householdPolicies)
         .set({ archivedAtUTC: new Date() })
@@ -161,6 +200,8 @@ export const settingsRoute = new Elysia({ prefix: "/settings", tags: ["settings"
     async ({ request, set, params, body }) => {
       const claims = await requireHouseholdScope(request, set, params.householdId);
       if (!claims) return { error: "Forbidden" };
+      const inputError = await policyInputError(params.key, body.valueDecimal, set);
+      if (inputError) return inputError;
 
       const id = await db.transaction(async (tx) => {
         const existingRows = await tx
@@ -200,11 +241,7 @@ export const settingsRoute = new Elysia({ prefix: "/settings", tags: ["settings"
       return db.query.scenarioPolicies.findFirst({ where: eq(scenarioPolicies.id, id) });
     },
     {
-      body: t.Object({
-        unit: t.String({ minLength: 1, maxLength: 50 }),
-        valueDecimal: t.Optional(t.Number({ minimum: 0, maximum: 1000000000 })),
-        valueInt: t.Optional(t.Number({ minimum: 0, maximum: 1000000000 })),
-      }),
+      body: policyValueBody,
       params: t.Object({
         householdId: t.String({ minLength: 1, maxLength: 64 }),
         scenario: scenarioParamSchema,
@@ -219,7 +256,10 @@ export const settingsRoute = new Elysia({ prefix: "/settings", tags: ["settings"
     async ({ request, set, params }) => {
       const claims = await requireHouseholdScope(request, set, params.householdId);
       if (!claims) return { error: "Forbidden" };
+      const inputError = await policyInputError(params.key, undefined, set);
+      if (inputError) return inputError;
 
+      // Resetting a known key with no active override is a no-op, still 200.
       await db
         .update(scenarioPolicies)
         .set({ archivedAtUTC: new Date() })

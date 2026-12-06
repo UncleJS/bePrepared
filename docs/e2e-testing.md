@@ -29,7 +29,7 @@ podman run -d \
   -e MARIADB_PASSWORD=beprepared \
   -e MARIADB_ROOT_PASSWORD=root \
   -p 127.0.0.1:13306:3306 \
-  docker.io/library/mariadb:11
+  docker.io/library/mariadb:12.3
 ```
 
 If the container already exists:

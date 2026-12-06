@@ -4,8 +4,12 @@ import { households, householdPeopleProfiles } from "../../db/schema";
 import { eq, isNull, and, ne } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { requireAdmin, requireAuth, requireHouseholdScope } from "../../lib/routeAuth";
+import { mysqlAffectedRows } from "../../lib/listLimits";
+import { rejectEmptyPatch, rejectNulBytes, trimNameFields } from "../_shared/validation";
 
 export const householdsRoute = new Elysia({ prefix: "/households", tags: ["households"] })
+  .onTransform(trimNameFields)
+  .onBeforeHandle(rejectNulBytes)
 
   .get(
     "/",
@@ -35,7 +39,7 @@ export const householdsRoute = new Elysia({ prefix: "/households", tags: ["house
     {
       body: t.Object({
         name: t.String({ minLength: 1, maxLength: 255 }),
-        targetPeople: t.Optional(t.Number({ minimum: 1, maximum: 1000 })),
+        targetPeople: t.Optional(t.Integer({ minimum: 1, maximum: 1000 })),
         notes: t.Optional(t.String({ maxLength: 10000 })),
       }),
       detail: { summary: "Create a new household" },
@@ -65,6 +69,8 @@ export const householdsRoute = new Elysia({ prefix: "/households", tags: ["house
     async ({ request, set, params, body }) => {
       const claims = await requireHouseholdScope(request, set, params.id);
       if (!claims) return { error: "Forbidden" };
+      const empty = rejectEmptyPatch(body, set);
+      if (empty) return empty;
 
       if (body.activeProfileId) {
         const profile = await db.query.householdPeopleProfiles.findFirst({
@@ -97,7 +103,7 @@ export const householdsRoute = new Elysia({ prefix: "/households", tags: ["house
       body: t.Partial(
         t.Object({
           name: t.String({ minLength: 1, maxLength: 255 }),
-          targetPeople: t.Number({ minimum: 1, maximum: 1000 }),
+          targetPeople: t.Integer({ minimum: 1, maximum: 1000 }),
           activeProfileId: t.String({ minLength: 36, maxLength: 36 }),
           notes: t.String({ maxLength: 10000 }),
         })
@@ -112,10 +118,14 @@ export const householdsRoute = new Elysia({ prefix: "/households", tags: ["house
       const claims = requireAdmin(request, set);
       if (!claims) return { error: "Admin access required" };
 
-      await db
+      const result = await db
         .update(households)
         .set({ archivedAtUTC: new Date() })
-        .where(eq(households.id, params.id));
+        .where(and(eq(households.id, params.id), isNull(households.archivedAtUTC)));
+      if (mysqlAffectedRows(result) === 0) {
+        set.status = 404;
+        return { error: "Household not found" };
+      }
       return { archived: true };
     },
     { detail: { summary: "Archive (soft-delete) a household" } }
@@ -159,10 +169,24 @@ export const householdsRoute = new Elysia({ prefix: "/households", tags: ["house
       }
 
       const id = randomUUID();
-      await db.insert(householdPeopleProfiles).values({
-        id,
-        householdId: params.id,
-        ...body,
+      // One default profile per household: setting isDefault clears it on the others.
+      await db.transaction(async (tx) => {
+        if (body.isDefault) {
+          await tx
+            .update(householdPeopleProfiles)
+            .set({ isDefault: false })
+            .where(
+              and(
+                eq(householdPeopleProfiles.householdId, params.id),
+                eq(householdPeopleProfiles.isDefault, true)
+              )
+            );
+        }
+        await tx.insert(householdPeopleProfiles).values({
+          id,
+          householdId: params.id,
+          ...body,
+        });
       });
       return db.query.householdPeopleProfiles.findFirst({
         where: eq(householdPeopleProfiles.id, id),
@@ -171,7 +195,7 @@ export const householdsRoute = new Elysia({ prefix: "/households", tags: ["house
     {
       body: t.Object({
         name: t.String({ minLength: 1, maxLength: 255 }),
-        peopleCount: t.Number({ minimum: 1, maximum: 1000 }),
+        peopleCount: t.Integer({ minimum: 1, maximum: 1000 }),
         isDefault: t.Optional(t.Boolean()),
         scenarioBound: t.Optional(
           t.Union([t.Literal("shelter_in_place"), t.Literal("evacuation")])
@@ -187,6 +211,19 @@ export const householdsRoute = new Elysia({ prefix: "/households", tags: ["house
     async ({ request, set, params, body }) => {
       const claims = await requireHouseholdScope(request, set, params.id);
       if (!claims) return { error: "Forbidden" };
+      const empty = rejectEmptyPatch(body, set);
+      if (empty) return empty;
+
+      const profileWhere = and(
+        eq(householdPeopleProfiles.id, params.profileId),
+        eq(householdPeopleProfiles.householdId, params.id),
+        isNull(householdPeopleProfiles.archivedAtUTC)
+      );
+      const existing = await db.query.householdPeopleProfiles.findFirst({ where: profileWhere });
+      if (!existing) {
+        set.status = 404;
+        return { error: "Profile not found" };
+      }
 
       if (body.scenarioBound) {
         const conflict = await db.query.householdPeopleProfiles.findFirst({
@@ -203,29 +240,29 @@ export const householdsRoute = new Elysia({ prefix: "/households", tags: ["house
         }
       }
 
-      await db
-        .update(householdPeopleProfiles)
-        .set(body)
-        .where(
-          and(
-            eq(householdPeopleProfiles.id, params.profileId),
-            eq(householdPeopleProfiles.householdId, params.id),
-            isNull(householdPeopleProfiles.archivedAtUTC)
-          )
-        );
-      return db.query.householdPeopleProfiles.findFirst({
-        where: and(
-          eq(householdPeopleProfiles.id, params.profileId),
-          eq(householdPeopleProfiles.householdId, params.id),
-          isNull(householdPeopleProfiles.archivedAtUTC)
-        ),
+      // One default profile per household: setting isDefault clears it on the others.
+      await db.transaction(async (tx) => {
+        if (body.isDefault) {
+          await tx
+            .update(householdPeopleProfiles)
+            .set({ isDefault: false })
+            .where(
+              and(
+                eq(householdPeopleProfiles.householdId, params.id),
+                eq(householdPeopleProfiles.isDefault, true),
+                ne(householdPeopleProfiles.id, params.profileId)
+              )
+            );
+        }
+        await tx.update(householdPeopleProfiles).set(body).where(profileWhere);
       });
+      return db.query.householdPeopleProfiles.findFirst({ where: profileWhere });
     },
     {
       body: t.Partial(
         t.Object({
           name: t.String({ minLength: 1, maxLength: 255 }),
-          peopleCount: t.Number({ minimum: 1, maximum: 1000 }),
+          peopleCount: t.Integer({ minimum: 1, maximum: 1000 }),
           isDefault: t.Boolean(),
           scenarioBound: t.Union([t.Literal("shelter_in_place"), t.Literal("evacuation")]),
           notes: t.String({ maxLength: 10000 }),
@@ -241,8 +278,8 @@ export const householdsRoute = new Elysia({ prefix: "/households", tags: ["house
       const claims = await requireHouseholdScope(request, set, params.id);
       if (!claims) return { error: "Forbidden" };
 
-      await db.transaction(async (tx) => {
-        await tx
+      const archived = await db.transaction(async (tx) => {
+        const result = await tx
           .update(householdPeopleProfiles)
           .set({ archivedAtUTC: new Date() })
           .where(
@@ -252,13 +289,19 @@ export const householdsRoute = new Elysia({ prefix: "/households", tags: ["house
               isNull(householdPeopleProfiles.archivedAtUTC)
             )
           );
+        if (mysqlAffectedRows(result) === 0) return false;
         await tx
           .update(households)
           .set({ activeProfileId: null })
           .where(
             and(eq(households.id, params.id), eq(households.activeProfileId, params.profileId))
           );
+        return true;
       });
+      if (!archived) {
+        set.status = 404;
+        return { error: "Profile not found" };
+      }
       return { archived: true };
     },
     { detail: { summary: "Archive a people profile" } }

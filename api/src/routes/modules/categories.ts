@@ -4,16 +4,27 @@ import { moduleCategories } from "../../db/schema";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { requireAdmin, requireAuth } from "../../lib/routeAuth";
+import { mysqlAffectedRows } from "../../lib/listLimits";
+import {
+  rejectEmptyPatch,
+  rejectNulBytes,
+  slugSchema,
+  existingSlugSchema,
+  slugPatchError,
+  trimNameFields,
+} from "../_shared/validation";
 
 const ReorderItem = t.Object({
   id: t.String(),
-  sortOrder: t.Number({ minimum: 0, maximum: 100000 }),
+  sortOrder: t.Integer({ minimum: 0, maximum: 100000 }),
 });
 
 export const moduleCategoriesRoute = new Elysia({
   prefix: "/module-categories",
   tags: ["modules"],
 })
+  .onTransform(trimNameFields)
+  .onBeforeHandle(rejectNulBytes)
   // -----------------------------------------------------------------------
   // GET /module-categories — list all non-archived categories
   // -----------------------------------------------------------------------
@@ -46,9 +57,9 @@ export const moduleCategoriesRoute = new Elysia({
     },
     {
       body: t.Object({
-        slug: t.String({ minLength: 1, maxLength: 100 }),
+        slug: slugSchema(),
         title: t.String({ minLength: 1, maxLength: 255 }),
-        sortOrder: t.Optional(t.Number({ minimum: 0, maximum: 100000 })),
+        sortOrder: t.Optional(t.Integer({ minimum: 0, maximum: 100000 })),
       }),
       detail: { summary: "Create a module category" },
     }
@@ -85,6 +96,19 @@ export const moduleCategoriesRoute = new Elysia({
     async ({ request, set, params, body }) => {
       const claims = requireAdmin(request, set);
       if (!claims) return { error: "Admin access required" };
+      const empty = rejectEmptyPatch(body, set);
+      if (empty) return empty;
+
+      if (body.slug !== undefined) {
+        const current = await db.query.moduleCategories.findFirst({
+          where: and(eq(moduleCategories.id, params.id), isNull(moduleCategories.archivedAtUTC)),
+        });
+        const slugError = slugPatchError(body.slug, current?.slug);
+        if (current && slugError) {
+          set.status = 400;
+          return { error: slugError };
+        }
+      }
 
       await db
         .update(moduleCategories)
@@ -102,9 +126,9 @@ export const moduleCategoriesRoute = new Elysia({
     {
       body: t.Partial(
         t.Object({
-          slug: t.String({ minLength: 1, maxLength: 100 }),
+          slug: existingSlugSchema(),
           title: t.String({ minLength: 1, maxLength: 255 }),
-          sortOrder: t.Number({ minimum: 0, maximum: 100000 }),
+          sortOrder: t.Integer({ minimum: 0, maximum: 100000 }),
         })
       ),
       detail: { summary: "Update a module category" },
@@ -120,10 +144,14 @@ export const moduleCategoriesRoute = new Elysia({
       const claims = requireAdmin(request, set);
       if (!claims) return { error: "Admin access required" };
 
-      await db
+      const result = await db
         .update(moduleCategories)
-        .set({ archivedAtUTC: sql`now()` })
-        .where(eq(moduleCategories.id, params.id));
+        .set({ archivedAtUTC: sql`UTC_TIMESTAMP()` })
+        .where(and(eq(moduleCategories.id, params.id), isNull(moduleCategories.archivedAtUTC)));
+      if (mysqlAffectedRows(result) === 0) {
+        set.status = 404;
+        return { error: "Module category not found" };
+      }
       return { ok: true };
     },
     { detail: { summary: "Archive a module category" } }

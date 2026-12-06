@@ -23,6 +23,8 @@
 #   4. Restart   — delegate to restart.sh (full pod restart)
 #   5. Migrate   — delegate to db.sh migrate (skipped with --skip-migrate)
 #   6. Verify    — delegate to status.sh
+#   A MariaDB version change (DB_IMAGE in common.sh) also backs up the database
+#   first, pulls the new image, and removes the old image after the checks pass.
 #
 # FLAGS / ENV VARS
 #   --skip-pull      Skip `git pull` — useful when deploying a manually
@@ -47,9 +49,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-QUADLET_DIR="$HOME/.config/containers/systemd"
-DEPLOY_DIR="$PROJECT_ROOT/deploy"
+# shellcheck source=scripts/common.sh
+source "$SCRIPT_DIR/common.sh"
 SKIP_PULL=false
 SKIP_MIGRATE=false
 
@@ -75,6 +76,10 @@ for arg in "$@"; do
       echo "  3. Rebuild all container images (api, worker, frontend)"
       echo "  4. Stop API/worker, migrate, then restart the pod (unless --skip-migrate)"
       echo "  5. Run status checks (/live and /health)"
+      echo ""
+      echo "When DB_IMAGE in scripts/common.sh names a new MariaDB version, it also"
+      echo "backs up the database first (backups/), pulls the new image, and removes"
+      echo "the old image after the status checks pass."
       exit 0
       ;;
     *) echo "Unknown argument: $arg"; exit 1 ;;
@@ -95,6 +100,44 @@ if [[ "$SKIP_PULL" == "false" ]]; then
   git -C "$(dirname "$SCRIPT_DIR")" pull
   echo "==> Pull complete."
   echo ""
+  # Continue with the pulled update.sh and common.sh: the copies already
+  # loaded may be older (names, image versions, unit placeholders). Bash has
+  # parsed this whole if-block, so the rewrite on disk can't garble it.
+  next_args=(--skip-pull)
+  [[ "$SKIP_MIGRATE" == "true" ]] && next_args+=(--skip-migrate)
+  exec "$SCRIPT_DIR/update.sh" "${next_args[@]}"
+fi
+
+# ── MariaDB version change ────────────────────────────────────────────────────
+# When common.sh names a different MariaDB image than the running database
+# uses, back up first and pull the new image now. The restart below starts the
+# new version, which upgrades the data directory (MARIADB_AUTO_UPGRADE=1 in the
+# unit). A newer data directory can't go back to the old version: to roll
+# back, restore this backup with ./scripts/restore.sh into a fresh volume.
+
+# The running container says which image the data directory was last opened
+# with. Without one (a stopped Quadlet container no longer exists), fall back
+# to the installed unit, skipping an unrendered placeholder.
+DB_UNIT_FILE="$QUADLET_DIR/$(unit_file_name beprepared-db.container)"
+OLD_DB_IMAGE="$(podman container inspect "$DB_CTR" --format '{{.ImageName}}' 2>/dev/null || true)"
+if [[ -z "$OLD_DB_IMAGE" ]]; then
+  OLD_DB_IMAGE="$(sed -n 's/^Image=//p' "$DB_UNIT_FILE" 2>/dev/null | head -1 || true)"
+  [[ "$OLD_DB_IMAGE" == *@* ]] && OLD_DB_IMAGE=""
+fi
+if [[ -n "$OLD_DB_IMAGE" && "$OLD_DB_IMAGE" != "$DB_IMAGE" ]]; then
+  echo "==> MariaDB image changes: $OLD_DB_IMAGE -> $DB_IMAGE"
+  if [[ "$(podman container inspect "$DB_CTR" --format '{{.State.Running}}' 2>/dev/null)" != "true" ]]; then
+    echo "ERROR: $DB_CTR is not running, so it can't be backed up before the upgrade."
+    echo "       Start the stack (./scripts/start.sh), then run this again with --skip-pull."
+    exit 1
+  fi
+  echo "==> Backing up the database before the upgrade..."
+  "$SCRIPT_DIR/backup.sh"
+  echo "==> Pulling $DB_IMAGE..."
+  podman pull "$DB_IMAGE"
+  echo ""
+else
+  OLD_DB_IMAGE=""
 fi
 
 # ── Rebuild ───────────────────────────────────────────────────────────────────
@@ -104,19 +147,8 @@ fi
 echo "==> Splitting .env into per-service files..."
 "$SCRIPT_DIR/split-env.sh"
 
-WORKER_INTERVAL_MS="$(grep '^WORKER_INTERVAL_MS=' "$PROJECT_ROOT/.env" | cut -d= -f2- || true)"
-WORKER_INTERVAL_MS="${WORKER_INTERVAL_MS:-900000}"
-WORKER_HEALTH_MMIN=$(( (WORKER_INTERVAL_MS * 2 + 59999) / 60000 ))
-if [[ "$WORKER_HEALTH_MMIN" -lt 30 ]]; then WORKER_HEALTH_MMIN=30; fi
-
 echo "==> Syncing Quadlet units..."
-mkdir -p "$QUADLET_DIR"
-for f in "$DEPLOY_DIR/quadlet/"*.container "$DEPLOY_DIR/quadlet/"*.volume "$DEPLOY_DIR/quadlet/"*.pod; do
-  dest="${QUADLET_DIR}/$(basename "${f}")"
-  sed -e "s|%%REPO_DIR%%|${PROJECT_ROOT}|g" \
-      -e "s|%%WORKER_HEALTH_MMIN%%|${WORKER_HEALTH_MMIN}|g" \
-      "${f}" > "${dest}"
-done
+install_prod_units
 systemctl --user daemon-reload
 echo ""
 
@@ -131,7 +163,7 @@ echo ""
 
 if [[ "$SKIP_MIGRATE" == "false" ]]; then
   echo "==> Stopping API and worker before migrations..."
-  systemctl --user stop beprepared-api beprepared-worker
+  systemctl --user stop "$API_CTR" "$WORKER_CTR"
   echo "==> Running DB migrations..."
   "$SCRIPT_DIR/db.sh" migrate
   echo ""
@@ -151,3 +183,19 @@ echo ""
 
 echo "==> Running status checks..."
 "$SCRIPT_DIR/status.sh"
+
+# The checks passed (status.sh exits non-zero otherwise), so the old MariaDB
+# image is no longer needed. Keep it if another container still uses it.
+if [[ -n "$OLD_DB_IMAGE" ]]; then
+  echo ""
+  echo "==> MariaDB now runs $(podman exec "$DB_CTR" mariadb --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+-MariaDB' || echo "$DB_IMAGE")"
+  # Quadlet containers vanish when stopped, so also check other installed units.
+  other_unit="$(grep -lxF "Image=$OLD_DB_IMAGE" "$QUADLET_DIR"/*.container 2>/dev/null | head -1 || true)"
+  if [[ -n "$(podman ps -a -q --filter "ancestor=$OLD_DB_IMAGE")" ]]; then
+    echo "==> Kept $OLD_DB_IMAGE: another container still uses it"
+  elif [[ -n "$other_unit" ]]; then
+    echo "==> Kept $OLD_DB_IMAGE: $(basename "$other_unit") still names it"
+  else
+    podman rmi "$OLD_DB_IMAGE" >/dev/null 2>&1 && echo "==> Removed the old image $OLD_DB_IMAGE" || true
+  fi
+fi

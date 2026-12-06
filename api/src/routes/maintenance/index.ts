@@ -9,13 +9,16 @@ import {
 import { eq, isNull, and, lte } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { requireAdmin, requireAuth, requireHouseholdScope } from "../../lib/routeAuth";
-import { parseISODate } from "../_shared/dates";
+import { addUTCDays, assertDateInRange, optionalISODate } from "../_shared/dates";
+import {
+  DECIMAL_10_2_MAX,
+  decimalFieldsError,
+  rejectEmptyPatch,
+  rejectNulBytes,
+  existingSlugSchema,
+  trimNameFields,
+} from "../_shared/validation";
 import { DEFAULT_LIST_LIMIT, markTruncated } from "../../lib/listLimits";
-
-function optionalISODate(value: string | undefined, field: string): Date | undefined {
-  if (!value) return undefined;
-  return parseISODate(value, field);
-}
 
 async function scheduleForHousehold(householdId: string, scheduleId: string) {
   const rows = await db
@@ -39,6 +42,8 @@ async function scheduleForHousehold(householdId: string, scheduleId: string) {
 }
 
 export const maintenanceRoute = new Elysia({ prefix: "/maintenance", tags: ["maintenance"] })
+  .onTransform(trimNameFields)
+  .onBeforeHandle(rejectNulBytes)
   .get(
     "/templates",
     async ({ request, set }) => {
@@ -57,6 +62,14 @@ export const maintenanceRoute = new Elysia({ prefix: "/maintenance", tags: ["mai
     async ({ request, set, body }) => {
       const claims = requireAdmin(request, set);
       if (!claims) return { error: "Admin access required" };
+
+      const decimalError = decimalFieldsError({
+        defaultUsageInterval: [body.defaultUsageInterval, 10, 2],
+      });
+      if (decimalError) {
+        set.status = 400;
+        return { error: decimalError };
+      }
 
       const id = randomUUID();
       await db.insert(maintenanceTemplates).values({
@@ -77,7 +90,7 @@ export const maintenanceRoute = new Elysia({ prefix: "/maintenance", tags: ["mai
     },
     {
       body: t.Object({
-        categorySlug: t.String({ minLength: 1, maxLength: 100 }),
+        categorySlug: existingSlugSchema(),
         name: t.String({ minLength: 1, maxLength: 500 }),
         description: t.Optional(t.String({ maxLength: 10000 })),
         taskType: t.Optional(
@@ -91,10 +104,10 @@ export const maintenanceRoute = new Elysia({ prefix: "/maintenance", tags: ["mai
             t.Literal("replace"),
           ])
         ),
-        defaultCalDays: t.Optional(t.Number({ minimum: 1, maximum: 36500 })),
+        defaultCalDays: t.Optional(t.Integer({ minimum: 1, maximum: 36500 })),
         usageMeterUnit: t.Optional(t.String({ maxLength: 50 })),
-        defaultUsageInterval: t.Optional(t.Number({ minimum: 0, maximum: 1000000000 })),
-        graceDays: t.Optional(t.Number({ minimum: 0, maximum: 3650 })),
+        defaultUsageInterval: t.Optional(t.Number({ minimum: 0, maximum: DECIMAL_10_2_MAX })),
+        graceDays: t.Optional(t.Integer({ minimum: 0, maximum: 3650 })),
       }),
       detail: { summary: "Create a maintenance template" },
     }
@@ -131,6 +144,12 @@ export const maintenanceRoute = new Elysia({ prefix: "/maintenance", tags: ["mai
     async ({ request, set, params, body }) => {
       const claims = await requireHouseholdScope(request, set, params.householdId);
       if (!claims) return { error: "Forbidden" };
+
+      const decimalError = decimalFieldsError({ usageInterval: [body.usageInterval, 10, 2] });
+      if (decimalError) {
+        set.status = 400;
+        return { error: decimalError };
+      }
 
       const equipment = await db.query.equipmentItems.findFirst({
         where: and(
@@ -175,10 +194,10 @@ export const maintenanceRoute = new Elysia({ prefix: "/maintenance", tags: ["mai
       body: t.Object({
         templateId: t.Optional(t.String({ minLength: 36, maxLength: 36 })),
         name: t.String({ minLength: 1, maxLength: 500 }),
-        calDays: t.Optional(t.Number({ minimum: 1, maximum: 36500 })),
+        calDays: t.Optional(t.Integer({ minimum: 1, maximum: 36500 })),
         usageMeterUnit: t.Optional(t.String({ maxLength: 50 })),
-        usageInterval: t.Optional(t.Number({ minimum: 0, maximum: 1000000000 })),
-        graceDays: t.Optional(t.Number({ minimum: 0, maximum: 3650 })),
+        usageInterval: t.Optional(t.Number({ minimum: 0, maximum: DECIMAL_10_2_MAX })),
+        graceDays: t.Optional(t.Integer({ minimum: 0, maximum: 3650 })),
         lastDoneAt: t.Optional(t.String({ maxLength: 64 })),
         nextDueAt: t.Optional(t.String({ maxLength: 64 })),
       }),
@@ -191,6 +210,8 @@ export const maintenanceRoute = new Elysia({ prefix: "/maintenance", tags: ["mai
     async ({ request, set, params, body }) => {
       const claims = await requireHouseholdScope(request, set, params.householdId);
       if (!claims) return { error: "Forbidden" };
+      const empty = rejectEmptyPatch(body, set);
+      if (empty) return empty;
 
       const found = await scheduleForHousehold(params.householdId, params.scheduleId);
       if (!found) {
@@ -228,8 +249,8 @@ export const maintenanceRoute = new Elysia({ prefix: "/maintenance", tags: ["mai
       body: t.Partial(
         t.Object({
           name: t.String({ minLength: 1, maxLength: 500 }),
-          calDays: t.Number({ minimum: 1, maximum: 36500 }),
-          graceDays: t.Number({ minimum: 0, maximum: 3650 }),
+          calDays: t.Integer({ minimum: 1, maximum: 36500 }),
+          graceDays: t.Integer({ minimum: 0, maximum: 3650 }),
           lastDoneAt: t.String({ maxLength: 64 }),
           nextDueAt: t.String({ maxLength: 64 }),
           isActive: t.Boolean(),
@@ -273,22 +294,29 @@ export const maintenanceRoute = new Elysia({ prefix: "/maintenance", tags: ["mai
         return { error: "Schedule not found" };
       }
 
+      // performed_at_UTC is a TIMESTAMP column; next_due_at is a DATE column.
       let performedDate: Date;
+      let nextDueDate: Date | undefined;
       try {
-        performedDate = body.performedAtUTC
-          ? parseISODate(body.performedAtUTC, "performedAtUTC")
-          : new Date();
+        performedDate =
+          optionalISODate(body.performedAtUTC, "performedAtUTC", "timestamp") ?? new Date();
+        if (found.schedule.calDays) {
+          nextDueDate = assertDateInRange(
+            addUTCDays(performedDate, found.schedule.calDays),
+            "performedAtUTC + calDays"
+          );
+        }
       } catch (err) {
         set.status = 400;
         return { error: err instanceof Error ? err.message : "Invalid date" };
       }
+      const decimalError = decimalFieldsError({ meterReading: [body.meterReading, 10, 2] });
+      if (decimalError) {
+        set.status = 400;
+        return { error: decimalError };
+      }
 
       const id = randomUUID();
-      let nextDueDate: Date | undefined;
-      if (found.schedule.calDays) {
-        nextDueDate = new Date(performedDate);
-        nextDueDate.setDate(nextDueDate.getDate() + found.schedule.calDays);
-      }
 
       await db.transaction(async (tx) => {
         await tx.insert(maintenanceEvents).values({
@@ -322,7 +350,7 @@ export const maintenanceRoute = new Elysia({ prefix: "/maintenance", tags: ["mai
       body: t.Object({
         performedAtUTC: t.Optional(t.String({ maxLength: 64 })),
         performedBy: t.Optional(t.String({ maxLength: 255 })),
-        meterReading: t.Optional(t.Number({ minimum: 0, maximum: 1000000000 })),
+        meterReading: t.Optional(t.Number({ minimum: 0, maximum: DECIMAL_10_2_MAX })),
         notes: t.Optional(t.String({ maxLength: 10000 })),
       }),
       detail: { summary: "Record a completed maintenance event and advance next due date" },
@@ -361,8 +389,7 @@ export const maintenanceRoute = new Elysia({ prefix: "/maintenance", tags: ["mai
       if (!claims) return { error: "Forbidden" };
 
       const days = Number(query.days ?? 14);
-      const cutoff = new Date();
-      cutoff.setDate(cutoff.getDate() + days);
+      const cutoff = addUTCDays(new Date(), days);
 
       const rows = await db
         .select({ schedule: maintenanceSchedules })
