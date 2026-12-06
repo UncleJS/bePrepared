@@ -214,8 +214,14 @@ async function processInventoryExpiry(metrics: JobCounters) {
     });
 
     // Build itemId → item map for this household (one query, not per-lot)
+    // Only items that track expiry: an untracked item's lots get no expiry
+    // alert (an open one is resolved as stale), as in GET /inventory/:id/expiring.
     const itemRows = await db.query.inventoryItems.findMany({
-      where: and(eq(inventoryItems.householdId, hh.id), isNull(inventoryItems.archivedAtUTC)),
+      where: and(
+        eq(inventoryItems.householdId, hh.id),
+        isNull(inventoryItems.archivedAtUTC),
+        eq(inventoryItems.isTrackedByExpiry, true)
+      ),
     });
     const itemMap = new Map(itemRows.map((i) => [i.id, i]));
 

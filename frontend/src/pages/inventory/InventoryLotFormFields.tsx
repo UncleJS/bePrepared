@@ -7,11 +7,14 @@ export function InventoryLotFormFields({
   form,
   setForm,
   qtyError,
+  expiryTracked = true,
 }: {
   form: LotForm;
   setForm: Dispatch<SetStateAction<LotForm>>;
   /** Validation message for the quantity field; shown only after a submit attempt. */
   qtyError?: string | null;
+  /** False when the lot's item has "Track expiry" off: its expiry date raises no warnings. */
+  expiryTracked?: boolean;
 }) {
   const fieldId = useId();
   return (
@@ -66,7 +69,14 @@ export function InventoryLotFormFields({
           id={`${fieldId}-expires`}
           value={form.expiresAt}
           onChange={(v) => setForm((prev) => ({ ...prev, expiresAt: v }))}
+          aria-describedby={expiryTracked ? undefined : `${fieldId}-expires-note`}
         />
+        {!expiryTracked && (
+          <p id={`${fieldId}-expires-note`} className="text-xs text-foreground">
+            Expiry tracking is off for this item, so this date raises no warnings. Turn on
+            &ldquo;Track expiry&rdquo; on the item to get them.
+          </p>
+        )}
       </div>
 
       <div className="space-y-1">

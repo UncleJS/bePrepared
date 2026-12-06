@@ -673,7 +673,7 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
     }
   )
 
-  // Expiry summary — lots expiring within N days (lots of archived items left out)
+  // Expiry summary — lots expiring within N days, for active items that track expiry
   .get(
     "/:householdId/expiring",
     async ({ request, set, params, query }) => {
@@ -694,6 +694,7 @@ export const inventoryRoute = new Elysia({ prefix: "/inventory", tags: ["invento
             eq(inventoryLots.householdId, params.householdId),
             isNull(inventoryLots.archivedAtUTC),
             isNull(inventoryItems.archivedAtUTC),
+            eq(inventoryItems.isTrackedByExpiry, true),
             lte(inventoryLots.expiresAt, cutoff),
             gte(inventoryLots.expiresAt, today)
           )

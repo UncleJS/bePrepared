@@ -535,6 +535,7 @@ export function InventoryPanel() {
                 form={lotActions.lotCreateForm}
                 setForm={lotActions.setLotCreateForm}
                 qtyError={error === LOT_QTY_INVALID ? error : null}
+                expiryTracked={selectedItem?.isTrackedByExpiry ?? true}
               />
             </div>
             <div className="mt-6 flex justify-end gap-2">
@@ -578,6 +579,7 @@ export function InventoryPanel() {
                 form={lotActions.lotEditForm}
                 setForm={lotActions.setLotEditForm}
                 qtyError={error === LOT_QTY_INVALID ? error : null}
+                expiryTracked={selectedItem?.isTrackedByExpiry ?? true}
               />
             </div>
             <div className="mt-6 flex justify-end gap-2">

@@ -35,7 +35,7 @@ export const inventoryItems = mysqlTable("inventory_items", {
   targetQty: decimal("target_qty", { precision: 10, scale: 2 }),
   lowStockThreshold: decimal("low_stock_threshold", { precision: 10, scale: 2 }),
   defaultReplaceDays: int("default_replace_days"), // cycle-based replacement
-  isTrackedByExpiry: boolean("is_tracked_by_expiry").notNull().default(false),
+  isTrackedByExpiry: boolean("is_tracked_by_expiry").notNull().default(true),
   notes: text("notes"),
   createdAtUTC: timestamp("created_at_UTC").notNull().defaultNow(),
   updatedAtUTC: timestamp("updated_at_UTC").notNull().defaultNow().onUpdateNow(),

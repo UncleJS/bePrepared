@@ -16,7 +16,9 @@ export function InventoryItemRow({
   onArchive: (itemId: string) => void;
 }) {
   const totalQty = item.lots.reduce((sum, lot) => sum + Number(lot.qty), 0);
-  const earliestExpiry = item.lots
+  // Lot expiry dates only count when the item tracks expiry: the API sends
+  // no expiry warnings for an untracked item, so the row must not either.
+  const earliestExpiry = (item.isTrackedByExpiry ? item.lots : [])
     .map((lot) => lot.expiresAt)
     .filter(Boolean)
     .sort()[0];
