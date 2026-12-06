@@ -16,6 +16,7 @@
 5. [Logs](#5-logs)
 6. [Database Operations](#6-database-operations)
 7. [Updates and Rebuilds](#7-updates-and-rebuilds)
+   - [MariaDB version upgrades](#mariadb-version-upgrades)
 8. [Backup and Restore](#8-backup-and-restore)
 9. [Environment Variables Reference](#9-environment-variables-reference)
 10. [Troubleshooting](#10-troubleshooting)
@@ -123,10 +124,11 @@ Description=bePrepared MariaDB
 After=beprepared-pod.service
 
 [Container]
-Image=docker.io/library/mariadb:11.4
+Image=docker.io/library/mariadb:12.3
 Pod=beprepared.pod
 ContainerName=beprepared-db
 EnvironmentFile=%%REPO_DIR%%/.env.db
+Environment=MARIADB_AUTO_UPGRADE=1
 Volume=beprepared-db.volume:/var/lib/mysql:Z
 Environment=MARIADB_ROOT_PASSWORD=${DB_ROOT_PASSWORD}
 Environment=MARIADB_DATABASE=${DB_NAME}
@@ -366,6 +368,39 @@ podman exec -it beprepared-api bun run db:migrate
 ```
 
 Images are tagged `:latest` locally — no registry required.
+
+### MariaDB version upgrades
+
+The MariaDB image is pinned once, as `DB_IMAGE` in `scripts/common.sh` (currently `docker.io/library/mariadb:12.3`, the LTS release). When `update.sh` or `install.sh` copies the Quadlet units, it rewrites their MariaDB `Image=` line to that value. To move to a new version, change `DB_IMAGE`, commit, and run `./scripts/update.sh` on the server. When the database runs a different image (from `podman inspect` of `beprepared-db`, or the installed unit if the container doesn't exist), `update.sh`:
+
+1. Stops with an error if `beprepared-db` isn't running, because it can't back up a stopped database.
+2. Runs `./scripts/backup.sh`, which writes `backups/backup-<stamp>.sql.gz` from the old version.
+3. Pulls the new image.
+4. Restarts the stack. On its first start, the new version upgrades the data directory itself (`MARIADB_AUTO_UPGRADE=1` in the unit). It saves the system tables as `system_mysql_backup_<old-version>.sql.zst` in the volume first, then runs `mariadb-upgrade`.
+5. Runs the migrations and status checks, then removes the old image if no other container uses it.
+
+```mermaid
+flowchart LR
+  A[DB_IMAGE changed] --> B{beprepared-db running?}
+  B -- no --> X[Stop: start the stack, rerun with --skip-pull]
+  B -- yes --> C[backup.sh] --> D[podman pull] --> E[Restart: mariadb-upgrade] --> F[Migrate + status] --> G[Remove old image]
+```
+
+**First deploy of this change (11.4 → 12.3).** The `update.sh` already on the server predates the backup step, so pull by hand and let the new script run:
+
+```bash
+git pull
+./scripts/update.sh --skip-pull
+```
+
+Check the result:
+
+```bash
+podman exec beprepared-db mariadb --version
+podman logs beprepared-db 2>&1 | grep -E "upgrade|Backing up"
+```
+
+**Rollback.** An upgraded data directory can't be opened by the older version. To go back, set `DB_IMAGE` to the old image, stop the stack, remove the `beprepared-db` volume (this deletes the upgraded data), run `./scripts/install.sh` and `./scripts/start.sh`, then `./scripts/restore.sh backups/backup-<stamp>.sql.gz` with the backup taken before the upgrade. Changes made after the upgrade are lost.
 
 ---
 

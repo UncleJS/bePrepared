@@ -8,11 +8,16 @@ StartLimitIntervalSec=300
 StartLimitBurst=5
 
 [Container]
-Image=docker.io/library/mariadb:11
+# The image tag here is a real, working value; scripts/common.sh rewrites it
+# to DEV_DB_IMAGE when installing, so scripts from before that change still work.
+Image=docker.io/library/mariadb:12.3
 Pod=beprepared-dev-pod.pod
 ContainerName=beprepared-dev-db
 
 EnvironmentFile=%%REPO_DIR%%/.env
+# A data directory from an older MariaDB is upgraded (mariadb-upgrade) on the
+# first start of a newer image; the entrypoint backs up the system tables first.
+Environment=MARIADB_AUTO_UPGRADE=1
 
 Volume=beprepared-dev-db.volume:/var/lib/mysql:Z
 

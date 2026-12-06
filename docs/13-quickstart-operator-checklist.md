@@ -40,7 +40,7 @@ podman run -d --name bp-dev-db \
   -e MARIADB_USER=bpuser \
   -e MARIADB_PASSWORD=bppass \
   -p 3306:3306 \
-  docker.io/library/mariadb:11
+  docker.io/library/mariadb:12.3
 
 # Set env
 export DATABASE_URL="mysql://bpuser:bppass@localhost:3306/beprepared"

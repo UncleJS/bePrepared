@@ -51,7 +51,7 @@ jobs:
         shard: [1, 2]
     services:
       mariadb:
-        image: mariadb:11.4
+        image: mariadb:12.3
         env:
           MARIADB_DATABASE: beprepared_e2e
           MARIADB_USER: beprepared

@@ -74,7 +74,11 @@ DB_VOLUME="systemd-beprepared-db${SUFFIX}"
 API_IMAGE="localhost/beprepared-api${SUFFIX}:latest"
 WORKER_IMAGE="localhost/beprepared-worker${SUFFIX}:latest"
 FRONTEND_IMAGE="localhost/beprepared-frontend${SUFFIX}:latest"
-DB_IMAGE="docker.io/library/mariadb:11.4"
+# MariaDB LTS, pinned to major.minor. render_unit rewrites the units' mariadb
+# Image= line to it; update.sh backs up the database before the version changes.
+DB_IMAGE="docker.io/library/mariadb:12.3"
+# Earlier pins; uninstall.sh removes them too if an upgrade left them behind.
+OLD_DB_IMAGES=("docker.io/library/mariadb:11.4" "docker.io/library/mariadb:11")
 BUN_BASE_IMAGE="docker.io/oven/bun:1.3.8-alpine"
 PROD_SERVICES=("$POD_SERVICE" "$DB_CTR" "$API_CTR" "$WORKER_CTR" "$FRONTEND_CTR")
 
@@ -86,7 +90,7 @@ DEV_DB_CTR="beprepared-dev-db${SUFFIX}"
 DEV_VOLUME="systemd-beprepared-dev${SUFFIX}"
 DEV_DB_VOLUME="systemd-beprepared-dev-db${SUFFIX}"
 DEV_IMAGE="localhost/beprepared-dev${SUFFIX}:latest"
-DEV_DB_IMAGE="docker.io/library/mariadb:11"
+DEV_DB_IMAGE="$DB_IMAGE"
 DEV_BASE_IMAGE="docker.io/oven/bun:1"
 DEV_SERVICES=("$DEV_POD_SERVICE" "$DEV_DB_CTR" "$DEV_CTR")
 
@@ -143,8 +147,9 @@ render_unit() {
   shift 2
   local args=()
   mapfile -t args < <(name_sed_args)
-  local dest repo_dir
+  local dest repo_dir db_image="$DB_IMAGE"
   dest="$dest_dir/$(unit_file_name "$(basename "$src")")"
+  [[ "$(basename "$src")" == *-dev-* ]] && db_image="$DEV_DB_IMAGE"
   # Names first, then the repo path, so a path part is never renamed.
   repo_dir="$(printf '%s' "$PROJECT_ROOT" | sed -e 's/[|&\\]/\\&/g')"
   { if [[ "${#args[@]}" -gt 0 ]]; then sed -E "${args[@]}" "$src"; else cat "$src"; fi; } \
@@ -154,6 +159,7 @@ render_unit() {
         -e "s|@API_HOST_PORT@|${API_HOST_PORT}|g" \
         -e "s|@DEV_FRONTEND_HOST_PORT@|${DEV_FRONTEND_HOST_PORT}|g" \
         -e "s|@DEV_API_HOST_PORT@|${DEV_API_HOST_PORT}|g" \
+        -e "s|^Image=docker\.io/library/mariadb:.*$|Image=${db_image}|" \
         "$@" > "$dest" || return 1
   echo "$dest"
 }
