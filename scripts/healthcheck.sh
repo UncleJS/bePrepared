@@ -233,9 +233,19 @@ check_http_container() {
   fi
 }
 
-# Level 3b: parse the /health JSON body for the DB connectivity field.
-# Returns {"status":"ok"} on 200 when SELECT 1 succeeds; {"status":"error"}
-# on 503 when MariaDB is unreachable or returns an error.
+# Level 3b: /live says the API process answers (no database check, so a DB
+# outage doesn't restart the API). /health says the database is reachable,
+# migrated and seeded: {"status":"ok"} on 200, {"status":"error"} on 503.
+
+# GET an API path from inside the API container and print "<status> <body>".
+# wget prints no body on an error status, so /health's 503 reason would be
+# lost; bun (always present in the API image) keeps both.
+api_get() {
+  podman exec "$API_CTR" bun -e '
+    const r = await fetch(process.argv[1], { signal: AbortSignal.timeout(8000) });
+    console.log(r.status, (await r.text()).replace(/\s+/g, " "));
+  ' "http://127.0.0.1:${API_PORT}$1" 2>/dev/null || true
+}
 
 check_api_db() {
   local live ready live_status ready_status
@@ -244,24 +254,23 @@ check_api_db() {
   live_status="$(echo "$live" | grep -oP '"status"\s*:\s*"\K[^"]+' || true)"
 
   if [[ "$live_status" == "ok" ]]; then
-    say "  [ok]   api /live        : SELECT 1 succeeded  (status=ok)"
-  elif [[ "$live_status" == "error" ]]; then
-    fail "  [FAIL] api /live        : DB ping failed"
-    fail "         → MariaDB may be down or credentials in .env are wrong."
-    fail "           Fix: ./scripts/restart.sh db"
+    say "  [ok]   api /live        : API process answering  (status=ok)"
   else
     fail "  [FAIL] api /live        : unexpected response"
     fail "           Raw response: ${live:-<empty>}"
     fail "           Fix: ./scripts/restart.sh api"
   fi
 
-  ready="$(podman exec "$API_CTR" \
-    wget -qO- "http://127.0.0.1:${API_PORT}/health" 2>/dev/null || true)"
+  ready="$(api_get /health)"
   ready_status="$(echo "$ready" | grep -oP '"status"\s*:\s*"\K[^"]+' || true)"
-  if [[ "$ready_status" == "ok" ]]; then
+  if [[ "$ready" == 200\ * && "$ready_status" == "ok" ]]; then
     say "  [ok]   api /health      : seeded and ready"
   elif echo "$ready" | grep -q 'db_not_seeded'; then
     say "  [warn] api /health      : not seeded (ok if --skip-seed)"
+  elif [[ "$ready_status" == "error" ]]; then
+    fail "  [FAIL] api /health      : database check failed"
+    fail "         → MariaDB may be down or credentials in .env are wrong."
+    fail "           Fix: ./scripts/restart.sh db"
   else
     fail "  [FAIL] api /health      : unexpected response"
     fail "           Raw response: ${ready:-<empty>}"

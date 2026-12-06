@@ -7,7 +7,7 @@ import { assertAcceptableAuthSecret, resolveApiAuthSecret } from "./lib/authSecr
 import { setRequestClaims } from "./lib/authContext";
 import { db } from "./db/client";
 import { users, modules } from "./db/schema";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 
 import { authRoute } from "./routes/auth";
 import { usersRoute } from "./routes/users";
@@ -232,16 +232,11 @@ export function createApp() {
       () => new Response(null, { status: 307, headers: { location: "/docs/json" } })
     )
     .get("/", () => ({ status: "ok", name: "bePrepared API", version: "0.1.0" }))
-    .get("/live", async ({ set }) => {
-      try {
-        await withDeadline(db.execute(sql`SELECT 1`), PROBE_DEADLINE_MS, "liveness DB ping");
-        return { status: "ok", ts: new Date().toISOString() };
-      } catch (err) {
-        logger.error("Liveness probe DB check failed", { err: String(err) });
-        set.status = 503;
-        return { status: "error", ts: new Date().toISOString() };
-      }
-    })
+    // Liveness: the API process is up and answering. It does not touch the
+    // database: the Quadlet kills the container when /live fails, and a
+    // restart can't fix a database outage. Requests get 503 meanwhile and the
+    // pool reconnects on its own. /health reports database readiness.
+    .get("/live", () => ({ status: "ok", ts: new Date().toISOString() }))
     .get("/health", async ({ set }) => {
       try {
         // Query an actual application table — not just SELECT 1 — so the probe

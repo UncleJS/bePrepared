@@ -5,7 +5,7 @@
 #
 # PURPOSE
 #   Fast (~2 s) health check that covers: systemd unit active state for every
-#   service, the API /health endpoint (which internally does a SELECT 1), and
+#   service, the API /health endpoint (which reads the modules table), and
 #   the frontend HTTP response. Results are printed to stdout AND appended to
 #   logs/healthcheck.log for audit purposes. Exits non-zero if any check fails
 #   so it can be used as a post-deploy gate in scripts.
@@ -128,8 +128,18 @@ check_unit() {
 # works even when ports are not published. wget is the only HTTP client
 # guaranteed to be present in the minimal container images.
 
+# GET an API path from inside the API container and print "<status> <body>".
+# wget prints no body on an error status, so /health's 503 reason would be
+# lost; bun (always present in the API image) keeps both.
+api_get() {
+  podman exec "$API_CTR" bun -e '
+    const r = await fetch(process.argv[1], { signal: AbortSignal.timeout(8000) });
+    console.log(r.status, (await r.text()).replace(/\s+/g, " "));
+  ' "http://127.0.0.1:${API_PORT}$1" 2>/dev/null || true
+}
+
 check_api_health() {
-  # /live = liveness (DB ping). /health = readiness (seeded modules).
+  # /live = liveness (process only, no DB). /health = readiness (DB reachable, seeded modules).
   local live ready live_code ready_code
   live="$(podman exec "$API_CTR" \
     wget -qO- "http://127.0.0.1:${API_PORT}/live" 2>/dev/null || true)"
@@ -141,10 +151,9 @@ check_api_health() {
     say "         Hint: run ./scripts/healthcheck.sh for details"
   fi
 
-  ready="$(podman exec "$API_CTR" \
-    wget -qO- "http://127.0.0.1:${API_PORT}/health" 2>/dev/null || true)"
+  ready="$(api_get /health)"
   ready_code="$(echo "$ready" | grep -oP '"status"\s*:\s*"\K[^"]+' || true)"
-  if [[ "$ready_code" == "ok" ]]; then
+  if [[ "$ready" == 200\ * && "$ready_code" == "ok" ]]; then
     say "  [ok]   api /health   : status=ok"
   elif echo "$ready" | grep -q 'db_not_seeded'; then
     say "  [warn] api /health   : not seeded (ok if --skip-seed)"
