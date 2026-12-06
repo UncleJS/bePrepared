@@ -503,6 +503,8 @@ function MyProfileEditor({ me }: { me: User }) {
   const [username, setUsername] = useState(me.username);
   const [currentPassword, setCurrentPassword] = useState("");
   const [password, setPassword] = useState("");
+  // Last saved sign-in details; `me` may not refresh after a save.
+  const [saved, setSaved] = useState({ username: me.username, email: me.email ?? null });
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{ password?: string; currentPassword?: string }>(
@@ -518,8 +520,16 @@ function MyProfileEditor({ me }: { me: User }) {
     if (password && password.length < 8) {
       errs.password = "Password must be at least 8 characters.";
     }
-    if (password && !currentPassword) {
-      errs.currentPassword = "Current password is required to set a new password.";
+    // The API asks for the current password before it changes any sign-in
+    // detail: username, email or password.
+    const credentialsChanged =
+      Boolean(password) ||
+      username.trim() !== saved.username ||
+      // An emptied field is not sent (the API can't clear an email), so only
+      // a new non-empty address counts.
+      (email.trim() !== "" && email.trim() !== (saved.email ?? ""));
+    if (credentialsChanged && !currentPassword) {
+      errs.currentPassword = "Enter your current password to change your username, email or password.";
     }
     setFieldErrors(errs);
     const firstError = errs.password ?? errs.currentPassword;
@@ -533,10 +543,8 @@ function MyProfileEditor({ me }: { me: User }) {
         email: email.trim() || undefined,
         username: username.trim(),
       };
-      if (password) {
-        body.password = password;
-        body.currentPassword = currentPassword;
-      }
+      if (password) body.password = password;
+      if (credentialsChanged) body.currentPassword = currentPassword;
 
       const updated = await apiFetch<{
         token?: string;
@@ -558,6 +566,7 @@ function MyProfileEditor({ me }: { me: User }) {
           isAdmin: updated.isAdmin,
         });
       }
+      setSaved({ username: updated.username, email: updated.email ?? null });
       setPassword("");
       setCurrentPassword("");
       setMessage("Profile updated.");
@@ -619,7 +628,7 @@ function MyProfileEditor({ me }: { me: User }) {
               onChange={(e) => setCurrentPassword(e.target.value)}
               autoComplete="current-password"
               {...errorProps(`${fieldId}-current-error`, fieldErrors.currentPassword)}
-              placeholder="required when changing password"
+              placeholder="required to change username, email or password"
               className="w-full rounded-md border border-border bg-muted px-3 py-2 text-sm"
             />
           </label>

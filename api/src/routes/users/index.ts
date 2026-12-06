@@ -1,11 +1,14 @@
 import { Elysia, t } from "elysia";
 import { db } from "../../db/client";
-import { users } from "../../db/schema";
+import { households, users } from "../../db/schema";
 import { eq, isNull, and, ne, sql } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { requireAdmin, requireAuth } from "../../lib/routeAuth";
 import { issueApiToken } from "../../lib/authToken";
 import { resolveApiAuthSecret } from "../../lib/authSecret";
+import { AttemptLimiter, envNumber } from "../../lib/loginLimiter";
+import { hashPassword, verifyPassword } from "../../lib/password";
+import { normalizeUsername } from "../../lib/username";
 
 /** Strip secrets before returning a user record */
 function safeUser(user: typeof users.$inferSelect) {
@@ -33,15 +36,27 @@ function issueTokenFor(user: typeof users.$inferSelect): string | null {
   );
 }
 
-async function verifyPassword(plain: string, hash: string): Promise<boolean> {
-  const { compare } = (await import("bcryptjs")) as typeof import("bcryptjs");
-  return compare(plain, hash);
+// Wrong current-password guesses on PATCH /users/me, keyed by user id. Only
+// the holder of that user's token can trip it, so a hard limit is fine here.
+const CURRENT_PASSWORD_MAX = envNumber("AUTH_LOGIN_RATE_LIMIT_MAX", 5);
+const currentPasswordLimiter = new AttemptLimiter(
+  envNumber("AUTH_LOGIN_RATE_LIMIT_WINDOW_MS", 60_000)
+);
+setInterval(() => currentPasswordLimiter.prune(), 5 * 60 * 1000).unref();
+
+export function clearCurrentPasswordAttempts(): void {
+  currentPasswordLimiter.clear();
 }
 
-async function hashPassword(plain: string): Promise<string> {
-  const { hash } = (await import("bcryptjs")) as typeof import("bcryptjs");
-  return hash(plain, 12);
+/** True when the household exists and is not archived. */
+async function isActiveHousehold(householdId: string): Promise<boolean> {
+  const row = await db.query.households.findFirst({
+    where: and(eq(households.id, householdId), isNull(households.archivedAtUTC)),
+  });
+  return !!row && !row.archivedAtUTC;
 }
+
+const HOUSEHOLD_INVALID = "Household not found or archived";
 
 export const usersRoute = new Elysia({ prefix: "/users", tags: ["users"] })
 
@@ -96,17 +111,52 @@ export const usersRoute = new Elysia({ prefix: "/users", tags: ["users"] })
 
       const updates: Partial<typeof users.$inferInsert> = {};
       if (body.email !== undefined) updates.email = body.email;
-      if (body.username !== undefined) updates.username = body.username;
-      if (body.password) {
+      if (body.username !== undefined) {
+        // An unchanged legacy name is passed through so old accounts can still
+        // save other fields; any new name must meet the username rule.
+        const trimmed = body.username.trim();
+        if (trimmed !== existing.username) {
+          const checked = normalizeUsername(trimmed);
+          if (!checked.ok) {
+            set.status = 400;
+            return { error: checked.error };
+          }
+          updates.username = checked.value;
+        } else {
+          updates.username = existing.username;
+        }
+      }
+
+      // Changing any credential (username, email, password) needs the
+      // current password, so a stolen token can't take over the account.
+      const changesCredentials =
+        !!body.password ||
+        (updates.username !== undefined && updates.username !== existing.username) ||
+        (updates.email !== undefined && updates.email !== existing.email);
+      if (changesCredentials) {
         if (!body.currentPassword) {
           set.status = 400;
           return { error: "Current password is required" };
+        }
+        const attemptKey = `user:${existing.id}`;
+        const reservation = currentPasswordLimiter.reserve([
+          { key: attemptKey, max: CURRENT_PASSWORD_MAX },
+        ]);
+        if (!reservation.ok) {
+          set.status = 429;
+          set.headers["retry-after"] = String(
+            Math.max(1, Math.ceil(reservation.retryAfterMs / 1000))
+          );
+          return { error: "Too many attempts. Try again shortly." };
         }
         const matches = await verifyPassword(body.currentPassword, existing.passwordHash);
         if (!matches) {
           set.status = 401;
           return { error: "Invalid current password" };
         }
+        currentPasswordLimiter.reset(attemptKey);
+      }
+      if (body.password) {
         updates.passwordHash = await hashPassword(body.password);
         updates.credentialsVersion = existing.credentialsVersion + 1;
       }
@@ -148,13 +198,23 @@ export const usersRoute = new Elysia({ prefix: "/users", tags: ["users"] })
       const claims = requireAdmin(request, set);
       if (!claims) return { error: "Admin access required" };
 
+      const username = normalizeUsername(body.username);
+      if (!username.ok) {
+        set.status = 400;
+        return { error: username.error };
+      }
+      if (!(await isActiveHousehold(body.householdId))) {
+        set.status = 400;
+        return { error: HOUSEHOLD_INVALID };
+      }
+
       const passwordHash = await hashPassword(body.password);
       const id = randomUUID();
 
       await db.insert(users).values({
         id,
         householdId: body.householdId,
-        username: body.username,
+        username: username.value,
         email: body.email ?? null,
         passwordHash,
         isAdmin: body.isAdmin ?? false,
@@ -196,7 +256,25 @@ export const usersRoute = new Elysia({ prefix: "/users", tags: ["users"] })
 
       const updates: Partial<typeof users.$inferInsert> = {};
       if (body.email !== undefined) updates.email = body.email;
-      if (body.username !== undefined) updates.username = body.username;
+      if (body.username !== undefined) {
+        const trimmed = body.username.trim();
+        if (trimmed !== existing.username) {
+          const checked = normalizeUsername(trimmed);
+          if (!checked.ok) {
+            set.status = 400;
+            return { error: checked.error };
+          }
+          updates.username = checked.value;
+        } else {
+          updates.username = existing.username;
+        }
+      }
+      if (body.householdId !== undefined && body.householdId !== existing.householdId) {
+        if (!(await isActiveHousehold(body.householdId))) {
+          set.status = 400;
+          return { error: HOUSEHOLD_INVALID };
+        }
+      }
       if (body.password) {
         updates.passwordHash = await hashPassword(body.password);
         updates.credentialsVersion = existing.credentialsVersion + 1;
