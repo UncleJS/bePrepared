@@ -63,7 +63,7 @@ $EDITOR .env
 | Script         | Purpose                                                                        | Key Options                                                                                        |
 | -------------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
 | `install.sh`   | First-run setup: build images, install Quadlet units, start pod, migrate, seed | `--skip-seed`                                                                                      |
-| `uninstall.sh` | Remove services, containers, pods, images, base images, generated env files    | `--purge`, `--remove-quadlets`, `--keep-base-images`                                               |
+| `uninstall.sh` | Remove services, containers, pods, images, base images, generated env files    | `--prod-only`, `--dev-only`, `--purge`, `--remove-quadlets`, `--keep-base-images`                  |
 | `build.sh`     | Build images only, no restart                                                  | `api`, `worker`, `frontend`, `dev` (positional, default: api worker frontend)                      |
 | `rebuild.sh`   | Rebuild one or more container images and restart affected services             | `api`, `worker`, `frontend` (positional, default: all)                                             |
 | `start.sh`     | Start the full pod                                                             | —                                                                                                  |
@@ -125,7 +125,7 @@ All scripts accept `-h` / `--help`.
 
 [↑ TOC](#table-of-contents)
 
-**Full teardown.** Stops the prod and dev stacks and removes everything needed to build and run them. Idempotent; `JOB=<slug>` limits it to one parallel instance.
+**Full teardown.** Stops the prod and dev stacks and removes everything needed to build and run them. Idempotent; `--prod-only` or `--dev-only` limits it to one stack, and `JOB=<slug>` limits it to one parallel instance.
 
 Removed by default:
 
@@ -140,7 +140,7 @@ Kept by default: the named volumes (database data) and the Quadlet units in `~/.
 ### Synopsis
 
 ```
-./scripts/uninstall.sh [--purge] [--remove-quadlets] [--keep-base-images]
+./scripts/uninstall.sh [--prod-only | --dev-only] [--purge] [--remove-quadlets] [--keep-base-images]
 ```
 
 ### Options
@@ -150,9 +150,13 @@ Kept by default: the named volumes (database data) and the Quadlet units in `~/.
 | `--purge`                  | Also delete the named volumes (`systemd-beprepared-db`, `systemd-beprepared-dev`, `systemd-beprepared-dev-db`) — **destroys all database data** |
 | `--remove-quadlets`        | Also delete the Quadlet units from `~/.config/containers/systemd/` and run `daemon-reload`                                                      |
 | `--keep-base-images`       | Keep the pulled base images (mariadb, bun)                                                                                                      |
+| `--prod-only`              | Remove only the prod stack (pod `beprepared`, its images, `.env.db`/`.env.api`/`.env.worker`/`.env.frontend`, volume `systemd-beprepared-db`). The dev stack is not touched |
+| `--dev-only`               | Remove only the dev stack (pod `beprepared-dev`, image `beprepared-dev`, volumes `systemd-beprepared-dev` and `systemd-beprepared-dev-db`). The prod stack is not touched |
 | `--remove-volumes`         | Alias of `--purge`                                                                                                                              |
 | `--yes`, `--remove-images` | Accepted for compatibility; no-ops (the script never prompts, images are removed by default)                                                    |
 | `-h, --help`               | Show help and exit                                                                                                                              |
+
+`--prod-only` and `--dev-only` cannot be combined. With either one, `--purge` and `--remove-quadlets` apply to that stack only, and base images the other stack still names (such as `mariadb:12.3`) are kept. Prod and dev build layers share one label, so a one-stack run prunes only dangling layers; a full run also removes the unused ones.
 
 At the end the script checks Podman and the unit directory for leftovers and exits non-zero if anything that should be gone remains.
 
@@ -165,11 +169,14 @@ At the end the script checks Podman and the unit directory for leftovers and exi
 # Leave the host as if bePrepared was never installed (DATA LOSS)
 ./scripts/uninstall.sh --purge --remove-quadlets
 
+# Remove a local prod stack completely, keep the dev stack and its data
+./scripts/uninstall.sh --prod-only --purge --remove-quadlets
+
 # Remove only a parallel instance
 JOB=demo ./scripts/uninstall.sh --purge --remove-quadlets
 ```
 
-> **Warning:** `--purge` permanently deletes all MariaDB data. Take a backup first.
+> **Warning:** `--purge` permanently deletes the MariaDB data of every stack it covers (prod and dev unless `--prod-only` or `--dev-only` is given). Take a backup first.
 > Volumes are **never** deleted unless `--purge` (or its alias `--remove-volumes`) is passed.
 
 ---
