@@ -7,7 +7,8 @@
 #
 # PURPOSE
 #   Stops the prod and dev stacks and removes what was needed to build and run
-#   them. Covers both stacks in one run. Safe to call repeatedly.
+#   them. Covers both stacks in one run unless --prod-only or --dev-only limits
+#   it to one of them. Safe to call repeatedly.
 #
 # REMOVED BY DEFAULT
 #   - systemd user services (stopped, failed state cleared)
@@ -27,6 +28,8 @@
 #   --purge            Also delete the named volumes (DATA LOSS)
 #   --remove-quadlets  Also delete the Quadlet units and run daemon-reload
 #   --keep-base-images Keep the pulled base images (mariadb, bun)
+#   --prod-only        Touch only the prod stack (pod beprepared); dev is left alone
+#   --dev-only         Touch only the dev stack (pod beprepared-dev); prod is left alone
 #   --remove-volumes   Old name for --purge
 #   --remove-images    Accepted for compatibility (images are removed by default)
 #   --yes              Accepted for compatibility (the script never prompts)
@@ -47,10 +50,11 @@ source "$SCRIPT_DIR/common.sh"
 PURGE=false
 REMOVE_QUADLETS=false
 KEEP_BASE=false
+SCOPE=all
 
 usage() {
   cat <<EOF
-Usage: ./scripts/uninstall.sh [--purge] [--remove-quadlets] [--keep-base-images]
+Usage: ./scripts/uninstall.sh [--prod-only | --dev-only] [--purge] [--remove-quadlets] [--keep-base-images]
 
 Stops bePrepared (prod + dev) and removes its services, containers, pods,
 built images, pulled base images (unless in use) and generated env files.
@@ -59,6 +63,8 @@ Options:
   --purge             Also delete the named volumes (DATA LOSS)
   --remove-quadlets   Also delete the Quadlet units from $QUADLET_DIR
   --keep-base-images  Keep the pulled base images (mariadb, bun)
+  --prod-only         Remove only the prod stack; the dev stack is not touched
+  --dev-only          Remove only the dev stack; the prod stack is not touched
   -h, --help          Show this help message
 
 Env: JOB=<slug> removes only that parallel instance.
@@ -71,22 +77,51 @@ for arg in "$@"; do
     --purge|--remove-volumes) PURGE=true ;;
     --remove-quadlets)        REMOVE_QUADLETS=true ;;
     --keep-base-images)       KEEP_BASE=true ;;
+    --prod-only|--dev-only)
+      want="${arg#--}"; want="${want%-only}"
+      if [[ "$SCOPE" != "all" && "$SCOPE" != "$want" ]]; then
+        echo "ERROR: --prod-only and --dev-only cannot be combined" >&2; exit 1
+      fi
+      SCOPE="$want" ;;
     --remove-images|--yes)    ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $arg"; usage; exit 1 ;;
   esac
 done
 
-SERVICES=("${PROD_SERVICES[@]}" "${DEV_SERVICES[@]}"
-          "beprepared-db${SUFFIX}-volume" "beprepared-dev${SUFFIX}-volume" "beprepared-dev-db${SUFFIX}-volume")
-CONTAINERS=("$DB_CTR" "$API_CTR" "$WORKER_CTR" "$FRONTEND_CTR" "$DEV_CTR" "$DEV_DB_CTR")
-PODS=("$POD_NAME" "$DEV_POD_NAME")
-IMAGES=("$API_IMAGE" "$WORKER_IMAGE" "$FRONTEND_IMAGE" "$DEV_IMAGE")
-BASE_IMAGES=("$DB_IMAGE" "$DEV_DB_IMAGE" "${OLD_DB_IMAGES[@]}" "$BUN_BASE_IMAGE" "$DEV_BASE_IMAGE")
-VOLUMES=("$DB_VOLUME" "$DEV_VOLUME" "$DEV_DB_VOLUME")
-mapfile -t UNIT_FILES < <(all_unit_files)
+SERVICES=(); CONTAINERS=(); PODS=(); IMAGES=(); BASE_IMAGES=(); VOLUMES=()
+UNIT_FILES=(); ENV_FILES=(); UNIT_DIRS=()
+if [[ "$SCOPE" != "dev" ]]; then
+  SERVICES+=("${PROD_SERVICES[@]}" "beprepared-db${SUFFIX}-volume")
+  CONTAINERS+=("$DB_CTR" "$API_CTR" "$WORKER_CTR" "$FRONTEND_CTR")
+  PODS+=("$POD_NAME")
+  IMAGES+=("$API_IMAGE" "$WORKER_IMAGE" "$FRONTEND_IMAGE")
+  BASE_IMAGES+=("$DB_IMAGE" "${OLD_DB_IMAGES[@]}" "$BUN_BASE_IMAGE")
+  VOLUMES+=("$DB_VOLUME")
+  ENV_FILES+=("${GENERATED_ENV_FILES[@]}")   # written by split-env.sh for prod only
+  UNIT_DIRS+=("$PROJECT_ROOT/deploy/quadlet")
+fi
+if [[ "$SCOPE" != "prod" ]]; then
+  SERVICES+=("${DEV_SERVICES[@]}" "beprepared-dev${SUFFIX}-volume" "beprepared-dev-db${SUFFIX}-volume")
+  CONTAINERS+=("$DEV_CTR" "$DEV_DB_CTR")
+  PODS+=("$DEV_POD_NAME")
+  IMAGES+=("$DEV_IMAGE")
+  BASE_IMAGES+=("$DEV_DB_IMAGE" "$DEV_BASE_IMAGE")
+  VOLUMES+=("$DEV_VOLUME" "$DEV_DB_VOLUME")
+  UNIT_DIRS+=("$PROJECT_ROOT/.quadlet")
+fi
+for dir in "${UNIT_DIRS[@]}"; do
+  for f in "$dir/"*.{pod,container,volume}; do
+    [[ -e "$f" ]] && UNIT_FILES+=("$(unit_file_name "$(basename "$f")")")
+  done
+done
+case "$SCOPE" in
+  prod) STACKS="prod" ;;
+  dev)  STACKS="dev" ;;
+  *)    STACKS="prod + dev" ;;
+esac
 
-echo "==> bePrepared uninstall.sh (instance: ${JOB:-main})"
+echo "==> bePrepared uninstall.sh (instance: ${JOB:-main}, stacks: $STACKS)"
 
 echo "==> Stopping services..."
 for unit in "${SERVICES[@]}"; do
@@ -114,7 +149,14 @@ for img in "${IMAGES[@]}"; do
 done
 # Build cache layers of these builds (every stage carries this instance's
 # label). -a also removes untagged intermediate layers no image uses.
-podman image prune -a -f --filter "label=app=beprepared${SUFFIX}" >/dev/null 2>&1 || true
+# Prod and dev share the label, and -a would also delete the other stack's
+# tagged image whenever its container is stopped, so a one-stack run prunes
+# only dangling layers.
+if [[ "$SCOPE" == "all" ]]; then
+  podman image prune -a -f --filter "label=app=beprepared${SUFFIX}" >/dev/null 2>&1 || true
+else
+  podman image prune -f --filter "label=app=beprepared${SUFFIX}" >/dev/null 2>&1 || true
+fi
 
 if [[ "$KEEP_BASE" == "true" ]]; then
   echo "==> Base images kept (--keep-base-images): ${BASE_IMAGES[*]}"
@@ -143,7 +185,7 @@ else
 fi
 
 echo "==> Removing generated env files..."
-for f in "${GENERATED_ENV_FILES[@]}"; do
+for f in "${ENV_FILES[@]}"; do
   if [[ -f "$PROJECT_ROOT/$f" ]]; then
     rm -f "${PROJECT_ROOT:?}/$f"
     echo "    removed: $f"
@@ -193,14 +235,17 @@ done
 for img in "${IMAGES[@]}"; do
   if podman image exists "$img"; then report "image $img"; fi
 done
-while read -r id; do
-  if [[ -n "$id" ]]; then report "image layer $id (label app=beprepared${SUFFIX})"; fi
-done < <(podman images -a -q --filter "label=app=beprepared${SUFFIX}" 2>/dev/null | sort -u)
+# Layers of the stack that stays share the label, so only a full run checks them.
+if [[ "$SCOPE" == "all" ]]; then
+  while read -r id; do
+    if [[ -n "$id" ]]; then report "image layer $id (label app=beprepared${SUFFIX})"; fi
+  done < <(podman images -a -q --filter "label=app=beprepared${SUFFIX}" 2>/dev/null | sort -u)
+fi
 for unit in "${SERVICES[@]}"; do
   if systemctl --user is-active --quiet "$unit" 2>/dev/null; then report "active service $unit"; fi
   if systemctl --user is-failed --quiet "$unit" 2>/dev/null; then report "failed service $unit"; fi
 done
-for f in "${GENERATED_ENV_FILES[@]}"; do
+for f in "${ENV_FILES[@]}"; do
   if [[ -f "$PROJECT_ROOT/$f" ]]; then report "file $f"; fi
 done
 if [[ "$PURGE" == "true" ]]; then
@@ -214,15 +259,20 @@ if [[ "$REMOVE_QUADLETS" == "true" ]]; then
   done
 fi
 # The repo creates no networks or secrets; flag any that carry its names.
+case "$SCOPE" in
+  prod) STACK_RE="beprepared" ;;
+  dev)  STACK_RE="beprepared-dev" ;;
+  *)    STACK_RE="beprepared(-dev)?" ;;
+esac
 while read -r n; do
   if [[ -n "$n" ]]; then report "network $n"; fi
-done < <(podman network ls --format '{{.Name}}' | grep -xE "(systemd-)?beprepared(-dev)?${SUFFIX}" || true)
+done < <(podman network ls --format '{{.Name}}' | grep -xE "(systemd-)?${STACK_RE}${SUFFIX}" || true)
 while read -r s; do
   if [[ -n "$s" ]]; then report "secret $s"; fi
-done < <(podman secret ls --format '{{.Name}}' | grep -xE "beprepared(-dev)?(-db|-api|-worker|-frontend)?${SUFFIX}" || true)
+done < <(podman secret ls --format '{{.Name}}' | grep -xE "${STACK_RE}(-db|-api|-worker|-frontend)?${SUFFIX}" || true)
 
 if [[ "$left" -gt 0 ]]; then
   echo "==> Uninstall finished with ${left} leftover(s)."
   exit 1
 fi
-echo "==> Uninstall complete. Nothing of instance '${JOB:-main}' is left."
+echo "==> Uninstall complete. Nothing of instance '${JOB:-main}' ($STACKS) is left."
