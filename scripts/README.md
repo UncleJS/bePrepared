@@ -145,16 +145,16 @@ Kept by default: the named volumes (database data) and the Quadlet units in `~/.
 
 ### Options
 
-| Option                     | Description                                                                                                                                     |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--purge`                  | Also delete the named volumes (`systemd-beprepared-db`, `systemd-beprepared-dev`, `systemd-beprepared-dev-db`) — **destroys all database data** |
-| `--remove-quadlets`        | Also delete the Quadlet units from `~/.config/containers/systemd/` and run `daemon-reload`                                                      |
-| `--keep-base-images`       | Keep the pulled base images (mariadb, bun)                                                                                                      |
+| Option                     | Description                                                                                                                                                                 |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--purge`                  | Also delete the named volumes (`systemd-beprepared-db`, `systemd-beprepared-dev`, `systemd-beprepared-dev-db`) — **destroys all database data**                             |
+| `--remove-quadlets`        | Also delete the Quadlet units from `~/.config/containers/systemd/` and run `daemon-reload`                                                                                  |
+| `--keep-base-images`       | Keep the pulled base images (mariadb, bun)                                                                                                                                  |
 | `--prod-only`              | Remove only the prod stack (pod `beprepared`, its images, `.env.db`/`.env.api`/`.env.worker`/`.env.frontend`, volume `systemd-beprepared-db`). The dev stack is not touched |
-| `--dev-only`               | Remove only the dev stack (pod `beprepared-dev`, image `beprepared-dev`, volumes `systemd-beprepared-dev` and `systemd-beprepared-dev-db`). The prod stack is not touched |
-| `--remove-volumes`         | Alias of `--purge`                                                                                                                              |
-| `--yes`, `--remove-images` | Accepted for compatibility; no-ops (the script never prompts, images are removed by default)                                                    |
-| `-h, --help`               | Show help and exit                                                                                                                              |
+| `--dev-only`               | Remove only the dev stack (pod `beprepared-dev`, image `beprepared-dev`, volumes `systemd-beprepared-dev` and `systemd-beprepared-dev-db`). The prod stack is not touched   |
+| `--remove-volumes`         | Alias of `--purge`                                                                                                                                                          |
+| `--yes`, `--remove-images` | Accepted for compatibility; no-ops (the script never prompts, images are removed by default)                                                                                |
+| `-h, --help`               | Show help and exit                                                                                                                                                          |
 
 `--prod-only` and `--dev-only` cannot be combined. With either one, `--purge` and `--remove-quadlets` apply to that stack only, and base images the other stack still names (such as `mariadb:12.3`) are kept. Prod and dev build layers share one label, so a one-stack run prunes only dangling layers; a full run also removes the unused ones.
 
